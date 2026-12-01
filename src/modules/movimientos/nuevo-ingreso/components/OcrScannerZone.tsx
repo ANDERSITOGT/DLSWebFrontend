@@ -1,6 +1,7 @@
-import { useRef, useState, type DragEvent } from "react"
-import { Camera, FileText, Info, Loader2, ScanLine, TriangleAlert, X } from "lucide-react"
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
+import { Camera, ClipboardPaste, FileText, Info, Loader2, ScanLine, TriangleAlert, X } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { ACCEPT_OCR, esImagenEscaneable } from "../services/movimientosService"
 
@@ -30,24 +31,107 @@ export function OcrScannerZone({
   onDescartarMensaje,
   aplicado,
 }: OcrScannerZoneProps) {
-  const inputRef = useRef<HTMLInputElement>(null)
+    const inputRef = useRef<HTMLInputElement>(null)
   const [arrastrando, setArrastrando] = useState(false)
   const [archivoNombre, setArchivoNombre] = useState<string | null>(null)
   const [errorLocal, setErrorLocal] = useState<string | null>(null)
+  const [pegando, setPegando] = useState(false)
 
-  const procesarArchivo = (archivo: File | undefined | null) => {
-    if (!archivo) return
-    if (!esImagenEscaneable(archivo)) {
-      setErrorLocal(
-        "Formato no soportado. Sube una imagen JPG, PNG o WebP (el PDF no es válido para el OCR).",
-      )
-      setArchivoNombre(null)
-      if (inputRef.current) inputRef.current.value = ""
-      return
+  const procesarArchivo = useCallback(
+    (archivo: File | undefined | null) => {
+      if (!archivo) return
+      if (!esImagenEscaneable(archivo)) {
+        setErrorLocal(
+          "Formato no soportado. Sube una imagen JPG, PNG o WebP (el PDF no es válido para el OCR).",
+        )
+        setArchivoNombre(null)
+        if (inputRef.current) inputRef.current.value = ""
+        return
+      }
+      setErrorLocal(null)
+      setArchivoNombre(archivo.name)
+      onEscanear(archivo)
+    },
+    [onEscanear],
+  )
+
+  /** Convierte un blob de imagen del portapapeles en `File` y lo procesa. */
+  const procesarBlobPegado = useCallback(
+    (blob: Blob | null | undefined, nombreSugerido: string) => {
+      if (!blob || !blob.type.startsWith("image/")) return false
+      const extension = blob.type.split("/")[1]?.replace("jpeg", "jpg") || "png"
+      const nombre = nombreSugerido || `captura-${Date.now()}.${extension}`
+      const archivo = new File([blob], nombre, { type: blob.type })
+      procesarArchivo(archivo)
+      return true
+    },
+    [procesarArchivo],
+  )
+
+  // --- Pegado global (Ctrl+V / Cmd+V) ---
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      if (scanning) return
+      // No interceptar cuando el usuario pega texto en un campo editable.
+      const target = event.target as HTMLElement | null
+      const etiqueta = target?.tagName?.toLowerCase()
+      const esEditable =
+        etiqueta === "input" ||
+        etiqueta === "textarea" ||
+        etiqueta === "select" ||
+        Boolean(target?.isContentEditable)
+      if (esEditable) return
+
+      const items = event.clipboardData?.items
+      if (!items) return
+
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile()
+          if (blob) {
+            event.preventDefault()
+            procesarBlobPegado(blob, blob.name)
+            return
+          }
+        }
+      }
     }
+
+    document.addEventListener("paste", handlePaste)
+    return () => document.removeEventListener("paste", handlePaste)
+  }, [scanning, procesarBlobPegado])
+
+  // --- Botón explícito "Pegar imagen" (requiere permiso de lectura) ---
+  const pegarDesdeBoton = async () => {
+    if (scanning) return
     setErrorLocal(null)
-    setArchivoNombre(archivo.name)
-    onEscanear(archivo)
+    try {
+      if (!navigator.clipboard?.read) {
+        setErrorLocal(
+          "Tu navegador no permite pegar imágenes con un botón. Usa Ctrl+V (o Cmd+V) sobre esta zona.",
+        )
+        return
+      }
+      setPegando(true)
+      const items = await navigator.clipboard.read()
+      for (const item of items) {
+        const tipoImagen = item.types.find((t) => t.startsWith("image/"))
+        if (tipoImagen) {
+          const blob = await item.getType(tipoImagen)
+          const extension = tipoImagen.split("/")[1]?.replace("jpeg", "jpg") || "png"
+          if (procesarBlobPegado(blob, `captura-${Date.now()}.${extension}`)) return
+        }
+      }
+      setErrorLocal(
+        "No se encontró ninguna imagen en el portapapeles. Copia una captura o imagen e inténtalo de nuevo.",
+      )
+    } catch {
+      setErrorLocal(
+        "No se pudo leer el portapapeles (permiso denegado). Usa Ctrl+V (o Cmd+V) sobre esta zona.",
+      )
+    } finally {
+      setPegando(false)
+    }
   }
 
   const mensajeError = errorLocal ?? error
@@ -109,16 +193,43 @@ export function OcrScannerZone({
         </div>
         <p className="text-sm font-bold text-slate-800">
           {scanning ? "Procesando documento..." : "Arrastra la factura o recibo aquí"}
-        </p>
+                </p>
         <p className="max-w-xs text-xs text-slate-400">
-          o haz clic para seleccionar una imagen (JPG, PNG o WebP). El sistema
-          intentará extraer proveedor, fecha e ítems automáticamente.
+          o haz clic para seleccionar una imagen, o pega una captura con{" "}
+          <kbd className="rounded border border-slate-300 bg-white px-1 font-mono text-[10px] text-slate-600">
+            Ctrl+V
+          </kbd>{" "}
+          (JPG, PNG o WebP).
         </p>
         {archivoNombre && !scanning && (
           <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500 shadow-sm">
             <FileText size={10} /> {archivoNombre}
           </span>
         )}
+      </div>
+
+      <div className="flex items-center justify-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={pegarDesdeBoton}
+          disabled={scanning || pegando}
+          className="rounded-lg"
+        >
+          {pegando ? <Loader2 size={14} className="animate-spin" /> : <ClipboardPaste size={14} />}
+          Pegar imagen
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => !scanning && inputRef.current?.click()}
+          disabled={scanning}
+          className="rounded-lg"
+        >
+          <FileText size={14} /> Elegir archivo
+        </Button>
       </div>
 
       {scanning && (
