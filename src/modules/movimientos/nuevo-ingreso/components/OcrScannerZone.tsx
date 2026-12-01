@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
-import { Camera, ClipboardPaste, FileText, Info, Loader2, ScanLine, TriangleAlert, X } from "lucide-react"
+﻿import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
+import { Camera, ChevronDown, ClipboardPaste, FileText, Info, Loader2, ScanLine, TriangleAlert, X } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { ACCEPT_OCR, esImagenEscaneable } from "../services/movimientosService"
+import { ACCEPT_OCR, MIME_OCR_PERMITIDOS, esImagenEscaneable } from "../services/movimientosService"
+
+const MIME_PERMITIDOS = new Set<string>(MIME_OCR_PERMITIDOS)
 
 type OcrScannerZoneProps = {
   scanning: boolean
@@ -14,14 +16,19 @@ type OcrScannerZoneProps = {
   onDescartarMensaje: () => void
   /** Indica si el OCR ya rellenó campos (para el banner de confirmación). */
   aplicado: boolean
+  /** Texto completo extraído por el OCR (visor colapsable). */
+  textoCrudo?: string | null
 }
 
 /**
  * Zona de carga del documento para escaneo OCR.
- * Acepta drag & drop, selección por input o pegar desde el portapapeles.
- * Solo admite imágenes JPG/PNG/WebP (tesseract.js rechaza PDF con
- * `400 ARCHIVO_INVALIDO`). Los estados de info (404 motor OCR no disponible) y
- * error se muestran como Alert amigables.
+ * Acepta drag & drop, selección por input, pegar con Ctrl+V (o Cmd+V) y el
+ * botón explícito "Pegar imagen".
+ * Solo admite imágenes JPG/PNG/WebP: tesseract.js (backend) rechaza PDF con
+ * `400 ARCHIVO_INVALIDO` y responde 500 con formatos que no puede procesar
+ * (gif/bmp/svg), por eso el pegado valida contra los MIME permitidos.
+ * Los estados de info (404 motor OCR no disponible) y error se muestran como
+ * Alert amigables.
  */
 export function OcrScannerZone({
   scanning,
@@ -30,12 +37,14 @@ export function OcrScannerZone({
   onEscanear,
   onDescartarMensaje,
   aplicado,
+  textoCrudo,
 }: OcrScannerZoneProps) {
-    const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const [arrastrando, setArrastrando] = useState(false)
   const [archivoNombre, setArchivoNombre] = useState<string | null>(null)
   const [errorLocal, setErrorLocal] = useState<string | null>(null)
   const [pegando, setPegando] = useState(false)
+  const [mostrarTexto, setMostrarTexto] = useState(false)
 
   const procesarArchivo = useCallback(
     (archivo: File | undefined | null) => {
@@ -55,13 +64,29 @@ export function OcrScannerZone({
     [onEscanear],
   )
 
-  /** Convierte un blob de imagen del portapapeles en `File` y lo procesa. */
+  /**
+   * Convierte un blob de imagen del portapapeles en `File` y lo procesa.
+   * Valida contra los MIME que tesseract sí soporta (jpeg/png/webp): si el blob
+   * viene con `type` vacío u otro formato (gif/bmp/svg...), el motor OCR del
+   * backend responde 500 "Error interno al procesar el escaneo.".
+   */
   const procesarBlobPegado = useCallback(
     (blob: Blob | null | undefined, nombreSugerido: string) => {
-      if (!blob || !blob.type.startsWith("image/")) return false
-      const extension = blob.type.split("/")[1]?.replace("jpeg", "jpg") || "png"
+      if (!blob) return false
+      // Normaliza el type: algunos navegadores lo entregan vacío u opaco.
+      const typeBruto = blob.type && blob.type !== "application/octet-stream" ? blob.type : ""
+
+      if (!typeBruto || !MIME_PERMITIDOS.has(typeBruto)) {
+        setErrorLocal(
+          "La imagen pegada no está en un formato válido para el OCR. " +
+            "Solo se admiten JPG, PNG o WebP. Vuelve a copiarla o usa 'Elegir archivo'.",
+        )
+        return false
+      }
+
+      const extension = typeBruto.split("/")[1]?.replace("jpeg", "jpg") || "png"
       const nombre = nombreSugerido || `captura-${Date.now()}.${extension}`
-      const archivo = new File([blob], nombre, { type: blob.type })
+      const archivo = new File([blob], nombre, { type: typeBruto })
       procesarArchivo(archivo)
       return true
     },
@@ -114,17 +139,31 @@ export function OcrScannerZone({
       }
       setPegando(true)
       const items = await navigator.clipboard.read()
+      let huboImagen = false
+      let huboImagenNoSoportada = false
       for (const item of items) {
-        const tipoImagen = item.types.find((t) => t.startsWith("image/"))
-        if (tipoImagen) {
-          const blob = await item.getType(tipoImagen)
-          const extension = tipoImagen.split("/")[1]?.replace("jpeg", "jpg") || "png"
+        // Primero intenta un formato permitido por el OCR.
+        const tipoPermitido = item.types.find((t) => MIME_PERMITIDOS.has(t))
+        if (tipoPermitido) {
+          huboImagen = true
+          const blob = await item.getType(tipoPermitido)
+          const extension = tipoPermitido.split("/")[1]?.replace("jpeg", "jpg") || "png"
           if (procesarBlobPegado(blob, `captura-${Date.now()}.${extension}`)) return
+        } else if (item.types.some((t) => t.startsWith("image/"))) {
+          huboImagen = true
+          huboImagenNoSoportada = true
         }
       }
-      setErrorLocal(
-        "No se encontró ninguna imagen en el portapapeles. Copia una captura o imagen e inténtalo de nuevo.",
-      )
+      if (huboImagenNoSoportada) {
+        setErrorLocal(
+          "La imagen del portapapeles no está en un formato válido para el OCR. " +
+            "Solo se admiten JPG, PNG o WebP. Vuelve a copiarla o usa 'Elegir archivo'.",
+        )
+      } else if (!huboImagen) {
+        setErrorLocal(
+          "No se encontró ninguna imagen en el portapapeles. Copia una captura o imagen e inténtalo de nuevo.",
+        )
+      }
     } catch {
       setErrorLocal(
         "No se pudo leer el portapapeles (permiso denegado). Usa Ctrl+V (o Cmd+V) sobre esta zona.",
@@ -193,7 +232,7 @@ export function OcrScannerZone({
         </div>
         <p className="text-sm font-bold text-slate-800">
           {scanning ? "Procesando documento..." : "Arrastra la factura o recibo aquí"}
-                </p>
+        </p>
         <p className="max-w-xs text-xs text-slate-400">
           o haz clic para seleccionar una imagen, o pega una captura con{" "}
           <kbd className="rounded border border-slate-300 bg-white px-1 font-mono text-[10px] text-slate-600">
@@ -280,6 +319,35 @@ export function OcrScannerZone({
             <X size={14} />
           </button>
         </Alert>
+      )}
+
+      {/* Visor colapsable del texto crudo extraído por el OCR */}
+      {textoCrudo && textoCrudo.trim() !== "" && (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setMostrarTexto((v) => !v)}
+            aria-expanded={mostrarTexto}
+            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition hover:bg-slate-50"
+          >
+            <span className="flex items-center gap-2 text-xs font-bold text-slate-600">
+              <FileText size={13} className="text-slate-400" />
+              Ver texto leído por OCR
+            </span>
+            <ChevronDown
+              size={15}
+              className={cn(
+                "shrink-0 text-slate-400 transition-transform",
+                mostrarTexto && "rotate-180",
+              )}
+            />
+          </button>
+          {mostrarTexto && (
+            <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words border-t border-slate-100 bg-slate-50/60 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-600">
+              {textoCrudo}
+            </pre>
+          )}
+        </div>
       )}
     </div>
   )

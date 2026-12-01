@@ -3,8 +3,8 @@
 /** Bodega mínima para selectores. */
 export type Bodega = { id: string; nombre: string }
 
-/** Proveedor mínimo para selectores. */
-export type Proveedor = { id: string; nombre: string; nit: string }
+/** Proveedor mínimo para selectores. `nit` puede ser null en el backend. */
+export type Proveedor = { id: string; nombre: string; nit: string | null }
 
 /** Producto devuelto por la búsqueda de autocompletado. */
 export type ProductoResult = {

@@ -109,11 +109,20 @@ export function useNuevoIngreso() {
   // --- Ítems (paso 2) ---
   const [items, setItems] = useState<ItemIngreso[]>([])
 
-  // --- OCR ---
+    // --- OCR ---
   const [scanning, setScanning] = useState(false)
   const [ocrInformacion, setOcrInformacion] = useState<string | null>(null)
   const [ocrError, setOcrError] = useState<string | null>(null)
   const [ocrAplicado, setOcrAplicado] = useState(false)
+  /** Texto completo leído por el OCR (para el visor colapsable). */
+  const [ocrTextoCrudo, setOcrTextoCrudo] = useState<string | null>(null)
+    /** Proveedor leído por el OCR pero NO resuelto contra el catálogo. */
+  const [ocrProveedorDetectado, setOcrProveedorDetectado] = useState<{
+    nit?: string
+    nombre?: string
+  } | null>(null)
+  /** Advertencias del documento (p. ej. aritméticas) para mostrar en Paso 1 y 2. */
+  const [ocrAdvertencias, setOcrAdvertencias] = useState<string[]>([])
 
   // --- Borrador ---
   const [borradorRecuperado, setBorradorRecuperado] = useState(false)
@@ -285,7 +294,7 @@ export function useNuevoIngreso() {
   // ============================================================
   // OCR
   // ============================================================
-  const aplicarOcr = useCallback(
+    const aplicarOcr = useCallback(
     (result: OcrParseResult) => {
       if (result.fecha) setFecha(result.fecha)
       if (result.tipoComprobante) setTipoComprobante(result.tipoComprobante)
@@ -294,6 +303,25 @@ export function useNuevoIngreso() {
       if (result.factura) setFactura(result.factura)
       if (result.uuid) setUuid(result.uuid)
       if (result.observaciones) setObservaciones(result.observaciones)
+
+            // Texto crudo para el visor colapsable.
+      if (result.textoCrudo) setOcrTextoCrudo(result.textoCrudo)
+
+      // Advertencias del documento (visibles en Paso 1 y Paso 2).
+      setOcrAdvertencias(result.advertencias)
+
+      // Proveedor leído por el OCR pero no resuelto: se conserva para avisar.
+      const sinResolver =
+        !result.proveedorId &&
+        (result.proveedorNitDetectado || result.proveedorNombreDetectado)
+      setOcrProveedorDetectado(
+        sinResolver
+          ? {
+              nit: result.proveedorNitDetectado,
+              nombre: result.proveedorNombreDetectado,
+            }
+          : null,
+      )
 
       if (result.items.length > 0) {
         const nuevos: ItemIngreso[] = result.items.map((it) => ({
@@ -331,9 +359,10 @@ export function useNuevoIngreso() {
     []
   )
 
-  /**
+    /**
    * Ejecuta el escaneo OCR. Devuelve el resultado parseado o null si falla.
    * - 404 → motor OCR no desplegado: mensaje amigable (no es error fatal).
+   * - 422 OCR_SIN_TEXTO → info amigable + conserva el textoCrudo si vino.
    * - otros errores → mensaje de error.
    */
   const escanearDocumento = useCallback(
@@ -341,6 +370,7 @@ export function useNuevoIngreso() {
       setScanning(true)
       setOcrError(null)
       setOcrInformacion(null)
+      setOcrProveedorDetectado(null)
       try {
         // Se envía el proveedorId actual (si ya se eligió) como pista al OCR.
         const res = await movimientosService.escanear(archivo, proveedorId)
@@ -355,6 +385,26 @@ export function useNuevoIngreso() {
           )
           return null
         }
+
+        // 422 OCR_SIN_TEXTO: no es un fallo de red; guiamos al usuario.
+        if (
+          error instanceof ApiError &&
+          (error.status === 422 || error.businessCode === "OCR_SIN_TEXTO")
+        ) {
+          // Conserva el texto crudo que el backend devolvió en el body del 422.
+          const body = error.body as
+            | { escaneo?: { textoCrudo?: string }; textoCrudo?: string }
+            | null
+            | undefined
+          const texto =
+            body?.escaneo?.textoCrudo ?? body?.textoCrudo ?? undefined
+          if (texto && texto.trim() !== "") setOcrTextoCrudo(texto)
+          setOcrInformacion(
+            "No se pudo leer texto útil del documento. Intenta con una captura más nítida, bien encuadrada y con buena luz, o llena los datos manualmente.",
+          )
+          return null
+        }
+
         const mensaje =
           error instanceof Error ? error.message : "No se pudo procesar la imagen."
         setOcrError(mensaje)
@@ -369,6 +419,7 @@ export function useNuevoIngreso() {
   const descartarOcrMensaje = useCallback(() => {
     setOcrInformacion(null)
     setOcrError(null)
+    setOcrProveedorDetectado(null)
   }, [])
 
   // ============================================================
@@ -475,10 +526,13 @@ export function useNuevoIngreso() {
     setPaso(0)
     setErrorEnvio(null)
     setResultado(null)
-    setBorradorRecuperado(false)
+        setBorradorRecuperado(false)
     setOcrAplicado(false)
     setOcrError(null)
     setOcrInformacion(null)
+        setOcrTextoCrudo(null)
+    setOcrProveedorDetectado(null)
+    setOcrAdvertencias([])
   }, [user?.id])
 
   const descartarBorrador = useCallback(() => {
@@ -597,12 +651,15 @@ export function useNuevoIngreso() {
     vincularItem,
     vincularCandidato,
     buscarProductos,
-    // OCR
+        // OCR
     scanning,
     escanearDocumento,
     ocrInformacion,
     ocrError,
     ocrAplicado,
+        ocrTextoCrudo,
+    ocrProveedorDetectado,
+    ocrAdvertencias,
     descartarOcrMensaje,
     // Derivados
     totalQ,

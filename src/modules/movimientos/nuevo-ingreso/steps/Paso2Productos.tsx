@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Link2, PackageSearch, X } from "lucide-react"
+import { AlertCircle, Link2, PackageSearch, X } from "lucide-react"
 import BuscadorSelect from "@/components/ui/BuscadorSelect"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { ItemFormPanel } from "../components/ItemFormPanel"
@@ -18,9 +18,10 @@ export function Paso2Productos({ ctrl }: { ctrl: NuevoIngresoController }) {
     eliminarItem,
     actualizarCantidadItem,
     actualizarCostoItem,
-    vincularItem,
+        vincularItem,
     vincularCandidato,
     tieneItemsSinVincular,
+    ocrAdvertencias,
   } = ctrl
 
   const [itemEnEdicion, setItemEnEdicion] = useState<ItemIngreso | null>(null)
@@ -38,8 +39,26 @@ export function Paso2Productos({ ctrl }: { ctrl: NuevoIngresoController }) {
     setItemEnEdicion(null)
   }
 
-  return (
+    return (
     <div className="space-y-4">
+      {/* Advertencias del documento detectadas por el OCR (p. ej. aritméticas) */}
+      {ocrAdvertencias.length > 0 && (
+        <Alert variant="warning">
+          <AlertCircle size={18} />
+          <div className="flex-1">
+            <AlertDescription>
+              <p className="mb-1 font-bold">El OCR detectó posibles inconsistencias:</p>
+              <ul className="list-disc space-y-0.5 pl-4">
+                {ocrAdvertencias.map((adv, i) => (
+                  <li key={i}>{adv}</li>
+                ))}
+              </ul>
+              <p className="mt-1 text-[11px]">Verifica cantidades y costos antes de registrar.</p>
+            </AlertDescription>
+          </div>
+        </Alert>
+      )}
+
       <div className="lg:sticky lg:top-4 lg:z-10">
         <ItemFormPanel
           key={productoCreado?.id ?? "nuevo"}

@@ -20,8 +20,8 @@ async function parseJson<T>(res: Response): Promise<T> {
 /** Bodega mínima para selectores. */
 export type BodegaCatalogo = { id: string; nombre: string }
 
-/** Proveedor mínimo para selectores (incluye `nit` según el contrato actual). */
-export type ProveedorCatalogo = { id: string; nombre: string; nit: string }
+/** Proveedor mínimo para selectores (`nit` puede ser null en el backend). */
+export type ProveedorCatalogo = { id: string; nombre: string; nit: string | null }
 
 /** Producto devuelto por la búsqueda de autocompletado. */
 export type ProductoCatalogo = {

@@ -47,11 +47,20 @@ export type OcrItemParsed = {
 export type OcrParseResult = {
   fecha?: string
   tipoComprobante?: "FACTURA" | "RECIBO"
+  /** Serie del comprobante (independiente de `factura`). */
   serie?: string
+  /** Número del comprobante (independiente de `serie`). */
   factura?: string
   uuid?: string
   observaciones?: string
+  /** id del proveedor resuelto contra el catálogo (null si no se encontró). */
   proveedorId?: string
+  /** NIT leído por el OCR (se conserva aunque no exista en BD, para mostrarlo). */
+  proveedorNitDetectado?: string
+  /** Nombre de proveedor leído por el OCR (se conserva aunque no exista en BD). */
+  proveedorNombreDetectado?: string
+  /** Texto completo extraído por el OCR (para inspección manual del bodeguero). */
+  textoCrudo?: string
   /** Confianza global del escaneo (0..1) si aplica. */
   confianza?: number
   /** Mensajes/advertencias del backend (no bloqueantes). */
@@ -90,15 +99,27 @@ function toStringOrEmpty(value: unknown): string {
   return String(value).trim()
 }
 
+/**
+ * Limpia un valor de comprobante (serie o número): convierte a string, recorta
+ * extremos. NO lo descompone ni concatena con otro campo. Devuelve undefined si
+ * queda vacío. Mantiene el valor tal cual si ya es válido (ej. "7A2B66F5").
+ */
+function limpiarComprobante(value: unknown): string | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : undefined
+  const texto = toStringOrEmpty(value)
+  return texto === "" ? undefined : texto
+}
+
 function toNumberOrZero(value: unknown): number {
   if (value === undefined || value === null || value === "") return 0
   const n = typeof value === "number" ? value : Number(String(value).replace(",", "."))
   return Number.isFinite(n) ? n : 0
 }
 
-/** Normaliza NIT quitando guiones/espacios para comparar. */
-function normalizarNit(value: string): string {
-  return value.replace(/[\s-]/g, "").toLowerCase()
+/** Normaliza NIT quitando guiones/espacios para comparar. Tolera null. */
+function normalizarNit(value: string | null | undefined): string {
+  if (value === undefined || value === null) return ""
+  return String(value).replace(/[\s-]/g, "").toLowerCase()
 }
 
 /** Normaliza fecha a `YYYY-MM-DD` para input[type=date]. */
@@ -120,43 +141,66 @@ function normalizarFecha(value: unknown): string | undefined {
   return undefined
 }
 
-/** Resuelve el proveedor por id / objectId / NIT / nombre (cascada). */
-function resolverProveedor(
+/**
+ * Resuelve el proveedor contra el catálogo y devuelve, además, el NIT/nombre
+ * que el OCR leyó del documento (aunque no exista en BD). Así el Paso 1 puede
+ * mostrar un aviso claro ("el OCR leyó NIT X / nombre Y") incluso cuando el
+ * `proveedor.id` viene null.
+ */
+function resolverProveedorDetallado(
   proveedorOcr: unknown,
   proveedores: Proveedor[]
-): string | undefined {
-  if (!proveedorOcr) return undefined
+): { id?: string; nit?: string; nombre?: string } {
+  if (!proveedorOcr) return {}
 
+  // Si viene como string plano: puede ser id, NIT o nombre.
   if (typeof proveedorOcr === "string") {
-    // Puede venir como id, NIT o nombre.
-    const directo = proveedores.find((p) => p.id === proveedorOcr)
-    if (directo) return directo.id
-    const porNit = proveedores.find((p) => normalizarNit(p.nit) === normalizarNit(proveedorOcr))
-    if (porNit) return porNit.id
-    const porNombre = proveedores.find(
-      (p) => p.nombre.toLowerCase() === proveedorOcr.toLowerCase()
+    const texto = proveedorOcr.trim()
+    if (!texto) return {}
+    const directo = proveedores.find((p) => p.id === texto)
+    if (directo) return { id: directo.id }
+    const porNit = proveedores.find(
+      (p) => normalizarNit(p.nit) === normalizarNit(texto)
     )
-    return porNombre?.id
+    if (porNit) return { id: porNit.id, nit: texto }
+    const porNombre = proveedores.find(
+      (p) => p.nombre.toLowerCase() === texto.toLowerCase()
+    )
+    if (porNombre) return { id: porNombre.id, nombre: texto }
+    // No resuelto: conservamos el texto como NIT detectado (pista para el aviso).
+    return { nit: texto }
   }
 
   if (isRecord(proveedorOcr)) {
-    const id = obtenerValor<string>(proveedorOcr, ["id", "proveedorId", "objectId"])
-    if (id && proveedores.some((p) => p.id === id)) return id
-    const nit = obtenerValor<string>(proveedorOcr, ["nit", "NIT"])
+    const nit = toStringOrEmpty(obtenerValor<unknown>(proveedorOcr, ["nit", "NIT"]))
+    const nombre = toStringOrEmpty(
+      obtenerValor<unknown>(proveedorOcr, ["nombre", "razonSocial", "name"])
+    )
+    const idDirecto = toStringOrEmpty(
+      obtenerValor<unknown>(proveedorOcr, ["id", "proveedorId", "objectId"])
+    )
+
+    // 1) Por id (si existe en catálogo).
+    if (idDirecto && proveedores.some((p) => p.id === idDirecto)) {
+      return { id: idDirecto, nit: nit || undefined, nombre: nombre || undefined }
+    }
+    // 2) Por NIT normalizado.
     if (nit) {
       const porNit = proveedores.find((p) => normalizarNit(p.nit) === normalizarNit(nit))
-      if (porNit) return porNit.id
+      if (porNit) return { id: porNit.id, nit, nombre: nombre || undefined }
     }
-    const nombre = obtenerValor<string>(proveedorOcr, ["nombre", "razonSocial", "name"])
+    // 3) Por nombre (case-insensitive).
     if (nombre) {
       const porNombre = proveedores.find(
         (p) => p.nombre.toLowerCase() === nombre.toLowerCase()
       )
-      if (porNombre) return porNombre.id
+      if (porNombre) return { id: porNombre.id, nit: nit || undefined, nombre }
     }
+    // No resuelto: conservamos lo leído para el aviso.
+    return { nit: nit || undefined, nombre: nombre || undefined }
   }
 
-  return undefined
+  return {}
 }
 
 /** Extrae el array de ítems probando múltiples alias. */
@@ -341,7 +385,7 @@ export function parseOcrResponse(
   const items = extraerItems(doc).map(parseItem)
   const haySinVincular = items.some((i) => i.productoId === null || i.requiereRevision)
 
-  const confianzaRaw = obtenerValor<unknown>(doc, ["confianza", "confidence"])
+    const confianzaRaw = obtenerValor<unknown>(doc, ["confianza", "confidence"])
   const confianza = confianzaRaw === undefined ? undefined : toNumberOrZero(confianzaRaw)
 
   const requiereRevisionManualRaw = obtenerValor<unknown>(doc, [
@@ -351,30 +395,79 @@ export function parseOcrResponse(
   const requiereRevisionManual =
     typeof requiereRevisionManualRaw === "boolean" ? requiereRevisionManualRaw : false
 
+  // Serie y número se leen de forma INDEPENDIENTE: nunca se concatenan ni se
+  // pisan entre sí (FEL Guatemala a veces entrega serie tipo "7A2B66F5" y
+  // número "1308576178"). Se limpian espacios internos sobrantes.
+  const serie = limpiarComprobante(
+    obtenerValor<unknown>(cabecera, ["serie", "serieFactura", "serie_factura"])
+  )
+  const numero = limpiarComprobante(
+    obtenerValor<unknown>(cabecera, [
+      "numero",
+      "numeroFactura",
+      "numero_factura",
+      "noFactura",
+      "factura",
+      "num",
+    ])
+  )
+
+  // Proveedor: resolución + conservar lo detectado por el OCR para el aviso.
+  const proveedorRes = resolverProveedorDetallado(
+    obtenerValor<unknown>(doc, ["proveedor", "vendor", "supplier", "emisor"]) ??
+      obtenerValor<unknown>(cabecera, ["proveedor", "emisor"]),
+    proveedores
+  )
+  // Si no hubo proveedor objeto, intenta con el NIT/nombre sueltos de la cabecera.
+    const nitSuelto =
+    proveedorRes.nit ??
+    (toStringOrEmpty(obtenerValor<unknown>(cabecera, ["nit", "nitEmisor", "nitemisor"])) ||
+      undefined)
+  const nombreSuelto =
+    proveedorRes.nombre ??
+    (toStringOrEmpty(
+      obtenerValor<unknown>(cabecera, ["nombreProveedor", "razonSocial"])
+    ) ||
+      undefined)
+  // Resolución final por NIT/nombre suelto (cuando no vino como objeto).
+  let proveedorIdFinal = proveedorRes.id
+  if (!proveedorIdFinal && nitSuelto) {
+    const porNit = proveedores.find(
+      (p) => normalizarNit(p.nit) === normalizarNit(nitSuelto)
+    )
+    proveedorIdFinal = porNit?.id
+  }
+  if (!proveedorIdFinal && nombreSuelto) {
+    const porNombre = proveedores.find(
+      (p) => p.nombre.toLowerCase() === nombreSuelto.toLowerCase()
+    )
+    proveedorIdFinal = porNombre?.id
+  }
+
+  const textoCrudo =
+    toStringOrEmpty(
+      obtenerValor<unknown>(doc, ["textoCrudo", "texto", "raw", "texto_ocr"])
+    ) || undefined
+
   return {
     // Contrato real: `fechaemision`; aliases fechaEmision/fecha/date.
     fecha: normalizarFecha(
       obtenerValor<unknown>(cabecera, ["fechaemision", "fechaEmision", "fecha", "date"])
     ),
     tipoComprobante,
-    serie: toStringOrEmpty(
-      obtenerValor<unknown>(cabecera, ["serie", "serieFactura"])
-    ) || undefined,
-    // Contrato real: `numero`; aliases factura/numeroFactura/noFactura.
-    factura: toStringOrEmpty(
-      obtenerValor<unknown>(cabecera, ["numero", "factura", "numeroFactura", "noFactura"])
-    ) || undefined,
+    serie,
+    factura: numero,
     uuid: toStringOrEmpty(
       obtenerValor<unknown>(cabecera, ["uuid", "UUID", "dte", "codigoGeneracion"])
     ) || undefined,
     observaciones: toStringOrEmpty(
       obtenerValor<unknown>(cabecera, ["observaciones", "notas", "notes"])
     ) || undefined,
-    proveedorId: resolverProveedor(
-      obtenerValor<unknown>(doc, ["proveedor", "vendor", "supplier", "emisor"]) ??
-        obtenerValor<unknown>(cabecera, ["proveedor", "nit", "emisor"]),
-      proveedores
-    ),
+    proveedorId: proveedorIdFinal,
+    // Se conservan NIT/nombre leídos aunque no se hayan resuelto contra BD.
+    ...(nitSuelto ? { proveedorNitDetectado: nitSuelto } : {}),
+    ...(nombreSuelto ? { proveedorNombreDetectado: nombreSuelto } : {}),
+    ...(textoCrudo ? { textoCrudo } : {}),
     ...(confianza !== undefined ? { confianza } : {}),
     advertencias: parseAdvertencias(
       obtenerValor<unknown>(doc, ["advertencias", "warnings", "warning"])

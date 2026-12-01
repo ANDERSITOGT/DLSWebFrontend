@@ -1,5 +1,6 @@
-import { Receipt, FileText, CalendarDays, Building2, Truck, Hash } from "lucide-react"
+import { Receipt, FileText, CalendarDays, Building2, Truck, Hash, UserPlus } from "lucide-react"
 import BuscadorSelect from "@/components/ui/BuscadorSelect"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -30,12 +31,15 @@ export function Paso1Documento({ ctrl }: { ctrl: NuevoIngresoController }) {
     setUuid,
     observaciones,
     setObservaciones,
-    scanning,
+        scanning,
     escanearDocumento,
     descartarOcrMensaje,
     ocrInformacion,
     ocrError,
     ocrAplicado,
+        ocrTextoCrudo,
+    ocrProveedorDetectado,
+    ocrAdvertencias,
   } = ctrl
 
   const labelCls =
@@ -114,15 +118,39 @@ export function Paso1Documento({ ctrl }: { ctrl: NuevoIngresoController }) {
                 ? { label: proveedorSeleccionado.nombre, value: proveedorSeleccionado.id, data: proveedorSeleccionado }
                 : null
             }
-            options={proveedores.map((p) => ({
-              label: `${p.nombre} — ${p.nit}`,
+                        options={proveedores.map((p) => ({
+              label: p.nit ? `${p.nombre} — ${p.nit}` : p.nombre,
               value: p.id,
               data: p,
             }))}
-            onChange={(option) => setProveedorId(option?.value ?? "")}
+                        onChange={(option) => setProveedorId(option?.value ?? "")}
             placeholder={esFactura ? "Selecciona proveedor..." : "Opcional"}
             noOptionsMessage="No se encontraron proveedores"
           />
+
+          {/* Aviso: el OCR leyó un proveedor que no está en el catálogo */}
+          {ocrProveedorDetectado && !proveedorSeleccionado && (
+            <Alert variant="info" className="mt-2">
+              <UserPlus size={18} />
+              <div className="flex-1">
+                <AlertDescription>
+                  El OCR leyó un proveedor que no está en el catálogo:{" "}
+                  {ocrProveedorDetectado.nombre && (
+                    <span className="font-bold text-slate-700">
+                      {ocrProveedorDetectado.nombre}
+                    </span>
+                  )}
+                  {ocrProveedorDetectado.nombre && ocrProveedorDetectado.nit && " · "}
+                  {ocrProveedorDetectado.nit && (
+                    <span className="font-mono font-bold text-slate-700">
+                      NIT {ocrProveedorDetectado.nit}
+                    </span>
+                  )}
+                  . Selecciónalo arriba o créalo para registrarlo.
+                </AlertDescription>
+              </div>
+            </Alert>
+          )}
         </div>
 
         {/* Serie */}
@@ -196,6 +224,23 @@ export function Paso1Documento({ ctrl }: { ctrl: NuevoIngresoController }) {
         </div>
       </div>
 
+            {/* Advertencias del documento detectadas por el OCR (p. ej. aritméticas) */}
+      {ocrAdvertencias.length > 0 && (
+        <Alert variant="warning">
+          <FileText size={18} />
+          <div className="flex-1">
+            <AlertDescription>
+              <p className="mb-1 font-bold">Revisa estos puntos del documento:</p>
+              <ul className="list-disc space-y-0.5 pl-4">
+                {ocrAdvertencias.map((adv, i) => (
+                  <li key={i}>{adv}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </div>
+        </Alert>
+      )}
+
       {/* OCR */}
       <OcrScannerZone
         scanning={scanning}
@@ -204,6 +249,7 @@ export function Paso1Documento({ ctrl }: { ctrl: NuevoIngresoController }) {
         onEscanear={escanearDocumento}
         onDescartarMensaje={descartarOcrMensaje}
         aplicado={ocrAplicado}
+        textoCrudo={ocrTextoCrudo}
       />
     </div>
   )

@@ -93,26 +93,29 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
     }
 
         // Leemos el body una sola vez para inspeccionar el mensaje y el código de negocio.
-    let message = "";
-    let codigo = "";
-    try {
-      const parsed = await response.clone().json();
-      message = typeof parsed?.message === "string" ? parsed.message : "";
-      codigo = typeof parsed?.codigo === "string" ? parsed.codigo : "";
-    } catch {
-      // Sin body JSON: seguimos con message vacío.
-    }
-    const businessCode = codigo || undefined;
+        let message = "";
+        let codigo = "";
+        let bodyJson: unknown = undefined;
+        try {
+          const parsed = await response.clone().json();
+          bodyJson = parsed;
+          message = typeof parsed?.message === "string" ? parsed.message : "";
+          codigo = typeof parsed?.codigo === "string" ? parsed.codigo : "";
+        } catch {
+          // Sin body JSON: seguimos con message vacío.
+        }
+        const businessCode = codigo || undefined;
 
     // --- 401: siempre kill-switch (token expirado / inválido) ---
     if (response.status === 401) {
       console.warn("⛔ Sesión expirada o no autorizada. Cerrando sesión...");
       clearSessionAndRedirect();
-      throw new ApiError(
+            throw new ApiError(
         message || "Sesión expirada. Vuelve a iniciar sesión.",
         401,
         "UNAUTHORIZED",
         businessCode,
+        bodyJson,
       );
     }
 
@@ -120,31 +123,34 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
     if (response.status === 403) {
       // Caso seguro de permisos de módulo: NO cerramos sesión.
       if (isModuleForbiddenMessage(message) && !isSessionKillMessage(message)) {
-        throw new ApiError(
+                throw new ApiError(
           message || "No tiene permisos para ver este módulo",
           403,
           "FORBIDDEN_MODULE",
           businessCode,
+          bodyJson,
         );
       }
 
       // Cualquier otro 403 (o mensaje ambiguo) -> kill-switch por seguridad.
       console.warn("⛔ Acceso denegado o cuenta desactivada. Cerrando sesión...");
       clearSessionAndRedirect();
-      throw new ApiError(
+            throw new ApiError(
         message || "Sesión finalizada por seguridad.",
         403,
         "ACCOUNT_DISABLED",
         businessCode,
+        bodyJson,
       );
     }
 
-    // Otros errores HTTP: no cerramos sesión, devolvemos ApiError genérico.
+        // Otros errores HTTP: no cerramos sesión, devolvemos ApiError genérico.
     throw new ApiError(
       message || `Error HTTP ${response.status}`,
       response.status,
       "HTTP_ERROR",
       businessCode,
+      bodyJson,
     );
   } catch (error) {
     // Si es un ApiError ya tipado, lo dejamos pasar sin re-loguear ruido.
