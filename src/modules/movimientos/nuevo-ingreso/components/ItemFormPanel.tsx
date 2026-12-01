@@ -128,8 +128,8 @@ export function ItemFormPanel({
       className={cn(
         "space-y-4 rounded-2xl border p-4 ring-4 transition-colors sm:p-5",
         isEdit
-          ? "border-emerald-300 bg-emerald-50/60 ring-emerald-100"
-          : "border-emerald-200 bg-emerald-50/40 ring-emerald-50"
+          ? "border-emerald-300 bg-emerald-50 ring-emerald-100"
+          : "border-emerald-200 bg-emerald-50 ring-emerald-50"
       )}
     >
       <div className="flex items-center justify-between border-b border-emerald-100 pb-2">

@@ -39,8 +39,8 @@ export function Paso2Productos({ ctrl }: { ctrl: NuevoIngresoController }) {
     setItemEnEdicion(null)
   }
 
-    return (
-    <div className="space-y-4">
+  return (
+    <div className="flex flex-col gap-4">
       {/* Advertencias del documento detectadas por el OCR (p. ej. aritméticas) */}
       {ocrAdvertencias.length > 0 && (
         <Alert variant="warning">
@@ -59,18 +59,19 @@ export function Paso2Productos({ ctrl }: { ctrl: NuevoIngresoController }) {
         </Alert>
       )}
 
-      <div className="lg:sticky lg:top-4 lg:z-10">
-        <ItemFormPanel
-          key={productoCreado?.id ?? "nuevo"}
-          initialItem={itemEnEdicion}
-          buscarProductos={buscarProductos}
-          onAgregar={handleAgregar}
-          onConfirmarEdicion={handleConfirmarEdicion}
-          onCancel={() => setItemEnEdicion(null)}
-          onCrearProducto={() => setMostrarCrearProducto(true)}
-          preselectedProduct={productoCreado}
-        />
-      </div>
+      {/* El formulario "Agregar item" fluye en vertical (sin sticky/absolute/z-index),
+          de modo que al expandirse EMPUJA las tarjetas de ItemList hacia abajo
+          en lugar de superponerse sobre ellas. */}
+      <ItemFormPanel
+        key={productoCreado?.id ?? "nuevo"}
+        initialItem={itemEnEdicion}
+        buscarProductos={buscarProductos}
+        onAgregar={handleAgregar}
+        onConfirmarEdicion={handleConfirmarEdicion}
+        onCancel={() => setItemEnEdicion(null)}
+        onCrearProducto={() => setMostrarCrearProducto(true)}
+        preselectedProduct={productoCreado}
+      />
 
       {tieneItemsSinVincular && (
         <Alert variant="warning">
