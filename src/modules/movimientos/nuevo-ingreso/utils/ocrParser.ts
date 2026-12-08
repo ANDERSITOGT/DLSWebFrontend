@@ -126,7 +126,11 @@ function normalizarNit(value: string | null | undefined): string {
 function normalizarFecha(value: unknown): string | undefined {
   const raw = toStringOrEmpty(value)
   if (!raw) return undefined
-  // Intento directo ISO: convertir al día de Guatemala (no truncar en UTC).
+  // Fecha sin hora o a medianoche (UTC/sin zona): es un día calendario, no un
+  // instante; convertirlo a Guatemala (UTC-6) lo desplazaría al día anterior.
+  const soloDia = raw.match(/^(\d{4}-\d{2}-\d{2})(?:[T ]00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?)?$/)
+  if (soloDia) return soloDia[1]
+  // Instante con hora real: convertir al día de Guatemala.
   const parsed = new Date(raw)
   if (!Number.isNaN(parsed.getTime())) {
     return aFechaInputGT(parsed.toISOString()) || undefined
