@@ -7,8 +7,12 @@ import { Label } from "@/components/ui/label"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { cn } from "@/lib/utils"
 import type { ItemIngreso, ProductoResult } from "../types"
+import type { FincaIngreso } from "../types"
+import { lotesService } from "@/services/lotesService"
+import { mensajeDeApiError } from "@/services/apiErrorMessage"
 
 type ItemFormPanelProps = {
+  fincas: FincaIngreso[]
   /** Ítem ya existente cuando se está editando (null = modo alta). */
   initialItem?: ItemIngreso | null
   buscarProductos: (termino: string) => Promise<ProductoResult[]>
@@ -29,6 +33,7 @@ function generarKey() {
 }
 
 export function ItemFormPanel({
+  fincas,
   initialItem = null,
   buscarProductos,
   onAgregar,
@@ -51,6 +56,10 @@ export function ItemFormPanel({
   )
   const [cantidad, setCantidad] = useState<number>(initialItem?.cantidad ?? 1)
   const [costoTotal, setCostoTotal] = useState<number>(initialItem?.costoTotal ?? 0)
+  const [loteId, setLoteId] = useState(initialItem?.loteId ?? "")
+  const [cicloActual, setCicloActual] = useState<{ id: string; codigo: string } | null>(null)
+  const [cargandoCiclo, setCargandoCiclo] = useState(false)
+  const [errorCiclo, setErrorCiclo] = useState<string | null>(null)
   const [intentoValidacion, setIntentoValidacion] = useState(false)
 
   // Precarga el formulario cuando se entra/sale del modo edición o cambia el ítem.
@@ -67,6 +76,7 @@ export function ItemFormPanel({
     )
     setCantidad(initialItem?.cantidad ?? 1)
     setCostoTotal(initialItem?.costoTotal ?? 0)
+    setLoteId(initialItem?.loteId ?? "")
     setIntentoValidacion(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialItem?.key, preselectedProduct])
@@ -74,15 +84,45 @@ export function ItemFormPanel({
   const costoUnitario = cantidad > 0 ? costoTotal / cantidad : 0
 
   const camposIncompletos = !producto || cantidad <= 0
-  const puedeConfirmar = !camposIncompletos
+  const puedeConfirmar = !camposIncompletos && !cargandoCiclo
   const mostrarErrorCampos = intentoValidacion && camposIncompletos
 
   const limpiarFormulario = () => {
     setProducto(null)
     setCantidad(1)
     setCostoTotal(0)
+    setLoteId("")
     setIntentoValidacion(false)
   }
+
+  const loteSeleccionado = fincas
+    .flatMap((finca) => finca.lote.map((lote) => ({ ...lote, fincaNombre: finca.nombre })))
+    .find((lote) => lote.id === loteId)
+
+  useEffect(() => {
+    let cancelado = false
+    setCicloActual(null)
+    setErrorCiclo(null)
+    if (!loteId) {
+      setCargandoCiclo(false)
+      return
+    }
+    setCargandoCiclo(true)
+    lotesService.getCicloActivo(loteId)
+      .then((ciclo) => {
+        if (!cancelado && ciclo) {
+          setCicloActual({
+            id: ciclo.cicloLoteId ?? ciclo.id,
+            codigo: ciclo.cicloCodigo ?? ciclo.codigo,
+          })
+        }
+      })
+      .catch((error) => {
+        if (!cancelado) setErrorCiclo(mensajeDeApiError(error, null, "No se pudo consultar el ciclo activo."))
+      })
+      .finally(() => { if (!cancelado) setCargandoCiclo(false) })
+    return () => { cancelado = true }
+  }, [loteId])
 
   const buildItem = (): ItemIngreso => ({
     key: initialItem?.key ?? generarKey(),
@@ -95,6 +135,14 @@ export function ItemFormPanel({
     costoTotal: Number.isFinite(costoTotal) ? costoTotal : 0,
     origen: "manual",
     requiereRevision: false,
+    ...(loteSeleccionado
+      ? {
+          loteId: loteSeleccionado.id,
+          loteCodigo: loteSeleccionado.codigo,
+          cicloLoteId: cicloActual?.id ?? loteSeleccionado.cicloLoteId ?? undefined,
+          cicloCodigo: cicloActual?.codigo ?? loteSeleccionado.cicloCodigo ?? undefined,
+        }
+      : {}),
   })
 
   const handleConfirmar = () => {
@@ -145,6 +193,35 @@ export function ItemFormPanel({
         >
           <X size={18} />
         </button>
+      </div>
+
+      <div>
+        <Label htmlFor="ing-lote" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+          Lote (opcional)
+        </Label>
+        <select
+          id="ing-lote"
+          value={loteId}
+          onChange={(event) => setLoteId(event.target.value)}
+          className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+        >
+          <option value="">Sin lote asociado</option>
+          {fincas.flatMap((finca) =>
+            finca.lote.map((lote) => (
+              <option key={lote.id} value={lote.id}>
+                {finca.nombre} · {lote.codigo}
+              </option>
+            )),
+          )}
+        </select>
+        {loteId && (
+          <p className="mt-1 text-xs font-semibold text-emerald-700">
+            {cargandoCiclo
+              ? "Consultando ciclo activo..."
+              : `Ciclo abierto: ${cicloActual?.codigo ?? loteSeleccionado?.cicloCodigo ?? "Sin código"}`}
+          </p>
+        )}
+        {errorCiclo && <p role="alert" className="mt-1 text-xs text-rose-600">{errorCiclo}</p>}
       </div>
 
       {/* Producto */}

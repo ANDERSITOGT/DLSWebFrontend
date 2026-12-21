@@ -23,6 +23,9 @@ import { getMovimiento } from "./services/movimientosListService";
 import { formatCantidad, formatFecha } from "./utils/format";
 
 import { API_URL as API_BASE } from "@/services/api";
+import { apiFetch } from "@/services/api";
+import { lotesService, type CicloLote } from "@/services/lotesService";
+import { mensajeDeApiError } from "@/services/apiErrorMessage";
 
 // --- TIPOS ACTUALIZADOS ---
 type LoteBasic = {
@@ -57,7 +60,13 @@ type DetalleHistorialItem = {
 };
 
 type DetalleLoteFull = {
-  info: LoteBasic & { finca: string };
+  info: LoteBasic & {
+    finca: string;
+    activo?: boolean;
+    cicloLoteId?: string | null;
+    cicloCodigo?: string | null;
+    cicloEstado?: "ABIERTO" | "CERRADO" | null;
+  };
   historial: DetalleHistorialItem[];
 };
 
@@ -327,21 +336,43 @@ function LoteDetalleModal({ loteId, onClose }: { loteId: string; onClose: () => 
   const { token } = useAuth();
   const [data, setData] = useState<DetalleLoteFull | null>(null);
   const [loading, setLoading] = useState(true);
+  const [ciclos, setCiclos] = useState<CicloLote[]>([]);
+  const [cicloLoteId, setCicloLoteId] = useState("");
+  const [errorDetalle, setErrorDetalle] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [selectedMovimientoId, setSelectedMovimientoId] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelado = false;
+    setCicloLoteId("");
+    setErrorDetalle(null);
+    lotesService.getCiclos(loteId)
+      .then((items) => { if (!cancelado) setCiclos(items); })
+      .catch((error) => {
+        if (!cancelado) setErrorDetalle(mensajeDeApiError(error, null, "No se pudieron cargar los ciclos del lote."));
+      });
+    return () => { cancelado = true; };
+  }, [loteId]);
+
+  useEffect(() => {
+    let cancelado = false;
     const fetchDetail = async () => {
+      setLoading(true);
+      setErrorDetalle(null);
       try {
-        const res = await fetch(`${API_BASE}/api/lotes/${loteId}`, {
-           headers: { "Authorization": `Bearer ${token}` }
-        });
-        if (res.ok) setData(await res.json());
-      } catch (e) { console.error(e); }
-      finally { setLoading(false); }
+        const query = cicloLoteId ? `?cicloLoteId=${encodeURIComponent(cicloLoteId)}` : "";
+        const res = await apiFetch(`/api/lotes/${encodeURIComponent(loteId)}${query}`);
+        const detail: DetalleLoteFull = await res.json();
+        if (!cancelado) setData(detail);
+      } catch (error) {
+        if (!cancelado) setErrorDetalle(mensajeDeApiError(error, null, "No se pudo cargar el historial del lote."));
+      } finally {
+        if (!cancelado) setLoading(false);
+      }
     };
     fetchDetail();
-  }, [loteId]);
+    return () => { cancelado = true; };
+  }, [loteId, cicloLoteId]);
 
   const handleExportPDF = async () => {
      try {
@@ -368,7 +399,14 @@ function LoteDetalleModal({ loteId, onClose }: { loteId: string; onClose: () => 
     </div>
   );
 
-  if (!data) return null;
+  if (!data) return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="w-full max-w-md rounded-2xl bg-white p-5 text-sm text-slate-700">
+        <p role="alert">{errorDetalle || "No se pudo cargar el detalle del lote."}</p>
+        <button type="button" onClick={onClose} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 font-bold text-white">Cerrar</button>
+      </div>
+    </div>
+  );
 
   const fechaSiembraVisual = data.info.fechaSiembra ? formatFecha(data.info.fechaSiembra) : "-";
 
@@ -382,6 +420,12 @@ function LoteDetalleModal({ loteId, onClose }: { loteId: string; onClose: () => 
                    <h2 className="text-3xl font-extrabold text-slate-800 tracking-tight">{data.info.codigo}</h2>
                    <Badge className={data.info.estado === "ACTIVO" ? "bg-emerald-500 text-white shadow-emerald-200 shadow-md border-transparent" : "bg-slate-200 text-slate-600"}>
                       {data.info.estado}
+                   </Badge>
+                   <Badge className={data.info.activo === false ? "border-slate-200 bg-slate-100 text-slate-600" : "border-emerald-200 bg-emerald-50 text-emerald-700"}>
+                      Terreno {data.info.activo === false ? "Inactivo" : "Activo"}
+                   </Badge>
+                   <Badge className={data.info.cicloEstado === "ABIERTO" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}>
+                      {data.info.cicloEstado === "ABIERTO" ? `Ciclo ${data.info.cicloCodigo ?? "ABIERTO"}` : "Sin ciclo abierto"}
                    </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 mt-2 text-sm font-medium text-slate-600">
@@ -420,10 +464,32 @@ function LoteDetalleModal({ loteId, onClose }: { loteId: string; onClose: () => 
                     <div className="w-1 h-6 bg-emerald-500 rounded-full"></div>
                     Historial de Aplicaciones
                 </h3>
-                <span className="text-xs font-bold text-slate-400 bg-white px-3 py-1 rounded-full border border-slate-200 shadow-sm">
-                    {data.historial.length} registros
-                </span>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <label className="text-xs font-semibold text-slate-500">
+                    Ciclo
+                    <select
+                      value={cicloLoteId}
+                      onChange={(event) => setCicloLoteId(event.target.value)}
+                      className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+                    >
+                      <option value="">Todos</option>
+                      {ciclos.map((ciclo) => (
+                        <option key={ciclo.cicloLoteId ?? ciclo.id} value={ciclo.cicloLoteId ?? ciclo.id}>
+                          {ciclo.cicloCodigo ?? ciclo.codigo} · {ciclo.cicloEstado ?? ciclo.estado}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="text-xs font-bold text-slate-400 bg-white px-3 py-1 rounded-full border border-slate-200 shadow-sm">
+                      {loading ? "Cargando..." : `${data.historial.length} registros`}
+                  </span>
+                </div>
              </div>
+             {errorDetalle && (
+               <div role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                 {errorDetalle}
+               </div>
+             )}
 
              <div className="space-y-3">
                 {data.historial.length === 0 && (

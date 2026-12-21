@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { apiFetch } from "@/services/api"
 import { ApiError } from "@/services/apiError"
+import { mensajeDeApiError } from "@/services/apiErrorMessage"
 import { useAuth } from "@/context/AuthContext"
 import { movimientosService, FacturaDuplicadaError, type IngresoCreado } from "./services/movimientosService"
 import { parseOcrResponse, type OcrParseResult } from "./utils/ocrParser"
@@ -8,6 +9,7 @@ import { hoyGuatemalaISO, fechaDiaAISO } from "@/modules/movimientos/utils/forma
 import type {
   Bodega,
   CandidatoProducto,
+  FincaIngreso,
   IngresoPayload,
   ItemIngreso,
   ProductoResult,
@@ -91,6 +93,7 @@ export function useNuevoIngreso() {
   // --- Catálogos ---
   const [bodegas, setBodegas] = useState<Bodega[]>([])
   const [proveedores, setProveedores] = useState<Proveedor[]>([])
+  const [fincas, setFincas] = useState<FincaIngreso[]>([])
   const [loadingCatalogos, setLoadingCatalogos] = useState(true)
 
   // --- Cabecera (paso 1) ---
@@ -196,14 +199,16 @@ export function useNuevoIngreso() {
     async function loadData() {
       setLoadingCatalogos(true)
       try {
-        const [resBodegas, resProveedores] = await Promise.all([
+        const [resBodegas, resProveedores, resFincas] = await Promise.all([
           apiFetch("/api/inventario/bodegas"),
           apiFetch("/api/proveedores/catalogo"),
+          apiFetch("/api/fincas/fincas-lotes"),
         ])
         if (cancelado) return
         const listadoBodegas: Bodega[] = resBodegas.ok ? await resBodegas.json() : []
         setBodegas(listadoBodegas)
         if (resProveedores.ok) setProveedores(await resProveedores.json())
+        if (resFincas.ok) setFincas(await resFincas.json())
 
         // Preselección: solo si no hay borrador con bodega elegida.
         const borrador = leerBorrador(user?.id)
@@ -573,6 +578,8 @@ export function useNuevoIngreso() {
             i.cantidad > 0
               ? Number((i.costoTotal / i.cantidad).toFixed(4))
               : 0,
+          loteId: i.loteId || undefined,
+          cicloLoteId: i.cicloLoteId || undefined,
         })),
       }
 
@@ -589,9 +596,7 @@ export function useNuevoIngreso() {
       const mensaje =
         error instanceof FacturaDuplicadaError
           ? error.message
-          : error instanceof Error
-            ? error.message
-            : "Error al registrar el ingreso."
+          : mensajeDeApiError(error, null, "Error al registrar el ingreso.")
       setErrorEnvio(mensaje)
       return null
     } finally {
@@ -617,6 +622,7 @@ export function useNuevoIngreso() {
     // Catálogos
     bodegas,
     proveedores,
+    fincas,
     loadingCatalogos,
     bodegaSeleccionada,
     proveedorSeleccionado,

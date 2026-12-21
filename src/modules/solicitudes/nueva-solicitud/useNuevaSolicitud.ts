@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { apiFetch } from "@/services/api"
+import { mensajeDeApiError } from "@/services/apiErrorMessage"
 import { useAuth } from "@/context/AuthContext"
 import type {
   Bodega,
@@ -323,6 +324,7 @@ export function useNuevaSolicitud() {
           unidadid: i.unidadId,
           cantidad: i.cantidad,
           loteid: i.loteId,
+          cicloLoteId: i.cicloLoteId,
           notas: i.notas,
         })),
         observaciones: obsGeneral,
@@ -349,8 +351,7 @@ export function useNuevaSolicitud() {
       setSolicitudCreadaId(id)
       return id
     } catch (error) {
-      const mensaje =
-        error instanceof Error ? error.message : "Error al enviar la solicitud."
+      const mensaje = mensajeDeApiError(error, null, "Error al enviar la solicitud.")
       setErrorEnvio(mensaje)
       return null
     } finally {

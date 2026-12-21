@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AlertCircle, CheckCircle2, PencilLine, Plus, Save, X } from "lucide-react"
 import BuscadorSelect from "@/components/ui/BuscadorSelect"
 import { Button } from "@/components/ui/button"
@@ -7,6 +7,8 @@ import { Label } from "@/components/ui/label"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { cn } from "@/lib/utils"
 import type { Finca, ItemSolicitud, ProductoResult } from "./types"
+import { lotesService, type CicloLote } from "@/services/lotesService"
+import { mensajeDeApiError } from "@/services/apiErrorMessage"
 
 type ItemFormPanelProps = {
   fincas: Finca[]
@@ -56,6 +58,8 @@ export function ItemFormPanel({
   const [loteId, setLoteId] = useState(initialItem?.loteId || defaultsLoteId)
   const [notas, setNotas] = useState(initialItem?.notas ?? "")
   const [intentoValidacion, setIntentoValidacion] = useState(false)
+  const [ciclosConsultados, setCiclosConsultados] = useState<Record<string, CicloLote | null>>({})
+  const [erroresCiclo, setErroresCiclo] = useState<Record<string, string>>({})
 
   const cantidadYaEnLista = producto ? cantidadEnLista(producto.id) : 0
   const stockDisponibleReal = producto ? producto.stockActual - cantidadYaEnLista : 0
@@ -70,9 +74,38 @@ export function ItemFormPanel({
 
   const fincaSel = fincas.find((f) => f.id === fincaId) ?? null
   const loteSel = lotesDisponibles.find((l) => l.id === loteId) ?? null
+  const cicloActivo = ciclosConsultados[loteId]
+  const cicloConsultado = Object.prototype.hasOwnProperty.call(ciclosConsultados, loteId)
+  const esperandoCiclo =
+    !!loteId &&
+    !cicloConsultado &&
+    !loteSel?.cicloLoteId &&
+    !erroresCiclo[loteId]
+
+  useEffect(() => {
+    let cancelado = false
+    if (!loteId) {
+      return
+    }
+    lotesService.getCicloActivo(loteId)
+      .then((ciclo) => {
+        if (!cancelado) {
+          setCiclosConsultados((actuales) => ({ ...actuales, [loteId]: ciclo }))
+        }
+      })
+      .catch((error) => {
+        if (!cancelado) {
+          setErroresCiclo((actuales) => ({
+            ...actuales,
+            [loteId]: mensajeDeApiError(error, null, "No se pudo consultar el ciclo activo."),
+          }))
+        }
+      })
+    return () => { cancelado = true }
+  }, [loteId, fincas])
 
   const camposIncompletos = !producto || cantidad <= 0 || !fincaId || !loteId
-  const puedeConfirmar = !camposIncompletos && !excedeStock
+  const puedeConfirmar = !camposIncompletos && !excedeStock && !esperandoCiclo
   const mostrarErrorCampos = intentoValidacion && camposIncompletos
 
   const buildItem = (): ItemSolicitud => {
@@ -89,6 +122,8 @@ export function ItemFormPanel({
       fincaNombre: fincaSel?.nombre ?? "—",
       loteId,
       loteCodigo: loteSel?.codigo ?? "—",
+      cicloLoteId: cicloActivo?.cicloLoteId ?? cicloActivo?.id ?? loteSel?.cicloLoteId ?? undefined,
+      cicloCodigo: cicloActivo?.cicloCodigo ?? cicloActivo?.codigo ?? loteSel?.cicloCodigo ?? undefined,
       notas: notas.trim(),
     }
     return base
@@ -284,6 +319,13 @@ export function ItemFormPanel({
             isDisabled={!fincaId}
             noOptionsMessage="No se encontraron lotes"
           />
+          {(cicloActivo || (!cicloConsultado && loteSel?.cicloLoteId)) && (
+            <p className="mt-1 text-xs font-semibold text-emerald-700">
+              Ciclo abierto: {cicloActivo?.cicloCodigo ?? cicloActivo?.codigo ?? loteSel?.cicloCodigo ?? "Sin código"}
+            </p>
+          )}
+          {esperandoCiclo && <p className="mt-1 text-xs text-slate-500">Consultando ciclo activo...</p>}
+          {erroresCiclo[loteId] && <p role="alert" className="mt-1 text-xs text-rose-600">{erroresCiclo[loteId]}</p>}
         </div>
 
         {/* Notas */}

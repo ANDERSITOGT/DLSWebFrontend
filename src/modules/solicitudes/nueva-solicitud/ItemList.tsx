@@ -56,6 +56,11 @@ export function ItemList({
                 <span className="flex items-center gap-1 text-emerald-600">
                   <MapPin size={10} /> {item.fincaNombre} · {item.loteCodigo}
                 </span>
+                {item.cicloCodigo && (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                    Ciclo {item.cicloCodigo}
+                  </span>
+                )}
               </div>
               {item.notas && (
                 <p className="mt-1 text-[10px] italic text-slate-400">"{item.notas}"</p>

@@ -14,6 +14,7 @@ import {
 
 import { apiFetch } from "@/services/api";
 import { esProductoSinCosto, mensajeDeApiError } from "@/services/apiErrorMessage";
+import { lotesService } from "@/services/lotesService";
 
 type ProductoBusqueda = {
   id: string;
@@ -22,6 +23,8 @@ type ProductoBusqueda = {
   stockActual: number;
   unidad: { abreviatura: string };
 };
+
+type LoteOpcion = { id: string; codigo: string; activo?: boolean };
 
 interface Props {
   onClose: () => void;
@@ -43,6 +46,11 @@ export function AjusteInventarioModal({ onClose, onSuccess }: Props) {
   const [busqueda, setBusqueda] = useState("");
   const [resultados, setResultados] = useState<ProductoBusqueda[]>([]);
   const [loadingBusqueda, setLoadingBusqueda] = useState(false);
+  const [lotes, setLotes] = useState<LoteOpcion[]>([]);
+  const [loteId, setLoteId] = useState("");
+  const [cicloLoteId, setCicloLoteId] = useState("");
+  const [cicloCodigo, setCicloCodigo] = useState("");
+  const [loadingCiclo, setLoadingCiclo] = useState(false);
   
   // Datos del Ajuste
   const [productoSel, setProductoSel] = useState<ProductoBusqueda | null>(null);
@@ -58,6 +66,19 @@ export function AjusteInventarioModal({ onClose, onSuccess }: Props) {
   // --- EXITO ---
   const [showExito, setShowExito] = useState(false);
   const [mensajeExito, setMensajeExito] = useState("");
+
+  useEffect(() => {
+    let cancelado = false;
+    apiFetch("/api/lotes/catalogo")
+      .then((res) => res.json())
+      .then((data: LoteOpcion[]) => {
+        if (!cancelado) setLotes(data.filter((lote) => lote.activo !== false));
+      })
+      .catch((loadError) => {
+        if (!cancelado) setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los lotes."));
+      });
+    return () => { cancelado = true; };
+  }, []);
 
   // --- Logica de Busqueda ---
   useEffect(() => {
@@ -96,6 +117,24 @@ export function AjusteInventarioModal({ onClose, onSuccess }: Props) {
     setCantidad("");
   };
 
+  const seleccionarLote = async (id: string) => {
+    setLoteId(id);
+    setCicloLoteId("");
+    setCicloCodigo("");
+    setError(null);
+    if (!id) return;
+    setLoadingCiclo(true);
+    try {
+      const ciclo = await lotesService.getCicloActivo(id);
+      setCicloLoteId(ciclo?.cicloLoteId ?? ciclo?.id ?? "");
+      setCicloCodigo(ciclo?.cicloCodigo ?? ciclo?.codigo ?? "");
+    } catch (loadError) {
+      setError(mensajeDeApiError(loadError, null, "No se pudo cargar el ciclo del lote."));
+    } finally {
+      setLoadingCiclo(false);
+    }
+  };
+
   // --- Enviar Ajuste ---
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,6 +165,7 @@ export function AjusteInventarioModal({ onClose, onSuccess }: Props) {
         cantidad: cantidadNum,
         notas: notas,
         tipo: tipoAjuste,
+        ...(loteId ? { loteId, cicloLoteId: cicloLoteId || undefined } : {}),
       };
 
       const res = await apiFetch("/api/movimientos/ajuste", {
@@ -304,6 +344,26 @@ export function AjusteInventarioModal({ onClose, onSuccess }: Props) {
               </div>
 
               {/* Selector de Tipo */}
+              <div>
+                <label htmlFor="ajuste-lote" className="mb-1 block text-xs font-bold text-slate-700">Lote (opcional)</label>
+                <select
+                  id="ajuste-lote"
+                  value={loteId}
+                  onChange={(event) => void seleccionarLote(event.target.value)}
+                  disabled={lotes.length === 0 || loadingCiclo}
+                  className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm"
+                >
+                  <option value="">Sin lote asociado</option>
+                  {lotes.map((lote) => <option key={lote.id} value={lote.id}>{lote.codigo}</option>)}
+                </select>
+                {loteId && (
+                  <p className={`mt-1 text-xs font-semibold ${cicloCodigo ? "text-emerald-700" : "text-amber-700"}`}>
+                    {loadingCiclo ? "Cargando ciclo..." : cicloCodigo ? `Ciclo abierto: ${cicloCodigo}` : "Sin ciclo abierto"}
+                  </p>
+                )}
+              </div>
+
+              {/* Selector de Tipo */}
               <div className="grid grid-cols-2 gap-3">
                                 <button
                   type="button"
@@ -381,7 +441,7 @@ export function AjusteInventarioModal({ onClose, onSuccess }: Props) {
                  </button>
                  <button 
                    type="submit"  
-                   disabled={enviando || (tipoAjuste === "SALIDA" && !!productoSel && Number(cantidad) > productoSel.stockActual)}
+                   disabled={enviando || loadingCiclo || (tipoAjuste === "SALIDA" && !!productoSel && Number(cantidad) > productoSel.stockActual)}
                    className={`flex-1 py-3 font-bold rounded-xl text-white flex items-center justify-center gap-2 shadow-lg transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                       tipoAjuste === "SALIDA" 
                         ? "bg-rose-600 hover:bg-rose-700 shadow-rose-200" 

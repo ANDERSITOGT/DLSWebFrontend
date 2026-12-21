@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { 
   Sprout, 
   MapPin, 
@@ -9,13 +9,18 @@ import {
   X,
   Tractor,
   Ruler,
-  AlertOctagon 
+  AlertOctagon,
+  Power,
+  Layers,
+  Calendar
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { apiFetch } from "@/services/api";
 import { aFechaInputGT, fechaDiaAISO } from "@/modules/movimientos/utils/format";
 
 import { API_URL as API_BASE } from "@/services/api";
+import { lotesService, type CicloLote } from "@/services/lotesService";
+import { mensajeDeApiError } from "@/services/apiErrorMessage";
 
 // --- TIPOS ---
 type FincaStats = {
@@ -43,6 +48,7 @@ type Lote = {
   fechasiembra: string | null;
   fechacierre: string | null;
   descripcion: string | null;
+  activo?: boolean;
   cultivo: { id: string; nombre: string; variedad?: string | null };
 };
 
@@ -72,6 +78,21 @@ export default function FincasPage() {
   const [lotes, setLotes] = useState<Lote[]>([]);
   const [loadingLotes, setLoadingLotes] = useState(false);
   const [filtroLote, setFiltroLote] = useState("");
+  const [ciclosPorLote, setCiclosPorLote] = useState<Record<string, CicloLote[]>>({});
+  const [loteExpandidoId, setLoteExpandidoId] = useState<string | null>(null);
+  const [cicloModal, setCicloModal] = useState<{ lote: Lote; accion: "ABRIR" | "CERRAR" } | null>(null);
+  const [errorOperacion, setErrorOperacion] = useState<string | null>(null);
+  const [guardandoCiclo, setGuardandoCiclo] = useState(false);
+  const [cicloForm, setCicloForm] = useState({
+    cultivoId: "",
+    codigo: "",
+    metrosLineales: "",
+    fechaSiembra: "",
+    fechaCierre: "",
+    observaciones: "",
+  });
+  const puedeGestionarCiclos = ["ADMIN", "BODEGUERO"].includes(user?.rol || "");
+  const esAdmin = user?.rol === "ADMIN";
   
   // MODAL CREAR LOTE
   const [showCrearLote, setShowCrearLote] = useState(false);
@@ -137,12 +158,26 @@ export default function FincasPage() {
 
   const cargarLotes = async (fincaId: string) => {
     setLoadingLotes(true);
+    setErrorOperacion(null);
     try {
       const res = await fetch(`${API_BASE}/api/fincas/${fincaId}/lotes`, {
         headers: { "Authorization": `Bearer ${token}` }
       });
-      if (res.ok) setLotes(await res.json());
-    } catch (e) { console.error(e); } 
+      if (!res.ok) throw new Error("No se pudieron cargar los lotes.");
+      const cargados: Lote[] = await res.json();
+      setLotes(cargados);
+      const ciclos = await Promise.all(cargados.map(async (lote) => {
+        try {
+          return [lote.id, await lotesService.getCiclos(lote.id)] as const;
+        } catch (error) {
+          console.error(`Error cargando ciclos del lote ${lote.codigo}:`, error);
+          return [lote.id, []] as const;
+        }
+      }));
+      setCiclosPorLote(Object.fromEntries(ciclos));
+    } catch (error) {
+      setErrorOperacion(mensajeDeApiError(error, null, "No se pudieron cargar los lotes."));
+    }
     finally { setLoadingLotes(false); }
   };
 
@@ -228,6 +263,75 @@ export default function FincasPage() {
     } catch (e) { console.error("Error guardando", e); }
   };
 
+  const abrirModalCiclo = (lote: Lote, accion: "ABRIR" | "CERRAR") => {
+    setErrorOperacion(null);
+    setCicloForm({
+      cultivoId: lote.cultivo.id,
+      codigo: "",
+      metrosLineales: "",
+      fechaSiembra: "",
+      fechaCierre: "",
+      observaciones: "",
+    });
+    setCicloModal({ lote, accion });
+  };
+
+  const guardarCiclo = async () => {
+    if (!cicloModal || !selectedFinca) return;
+    setGuardandoCiclo(true);
+    setErrorOperacion(null);
+    try {
+      if (cicloModal.accion === "ABRIR") {
+        const metros = Number(cicloForm.metrosLineales);
+        await lotesService.abrirCiclo(cicloModal.lote.id, {
+          cultivoId: cicloForm.cultivoId,
+          codigo: cicloForm.codigo.trim(),
+          ...(Number.isFinite(metros) && metros > 0
+            ? {
+                areametroslineales: metros,
+                areamanzanas: metros / 7000,
+                areahectareas: metros / 10000,
+              }
+            : {}),
+          ...(cicloForm.fechaSiembra ? { fechasiembra: fechaDiaAISO(cicloForm.fechaSiembra) } : {}),
+          ...(cicloForm.observaciones.trim() ? { observaciones: cicloForm.observaciones.trim() } : {}),
+        });
+      } else {
+        const cicloAbierto = (ciclosPorLote[cicloModal.lote.id] ?? []).find(
+          (ciclo) => (ciclo.cicloEstado ?? ciclo.estado) === "ABIERTO",
+        );
+        if (!cicloAbierto) throw new Error("No se encontró un ciclo abierto para cerrar.");
+        await lotesService.cerrarCiclo(
+          cicloModal.lote.id,
+          cicloAbierto.cicloLoteId ?? cicloAbierto.id,
+          cicloForm.fechaCierre ? fechaDiaAISO(cicloForm.fechaCierre) : undefined,
+        );
+      }
+      setCicloModal(null);
+      await cargarLotes(selectedFinca.id);
+    } catch (error) {
+      setErrorOperacion(mensajeDeApiError(error, null, "No se pudo actualizar el ciclo."));
+    } finally {
+      setGuardandoCiclo(false);
+    }
+  };
+
+  const alternarActivo = async (lote: Lote) => {
+    const nuevoActivo = lote.activo === false;
+    setErrorOperacion(null);
+    try {
+      await apiFetch(`/api/fincas/lotes/${encodeURIComponent(lote.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ activo: nuevoActivo }),
+      });
+      setLotes((anteriores) =>
+        anteriores.map((item) => item.id === lote.id ? { ...item, activo: nuevoActivo } : item),
+      );
+    } catch (error) {
+      setErrorOperacion(mensajeDeApiError(error, null, "No se pudo cambiar el estado del lote."));
+    }
+  };
+
   const filteredLotes = lotes.filter(l => 
     l.codigo.toLowerCase().includes(filtroLote.toLowerCase()) ||
     l.cultivo.nombre.toLowerCase().includes(filtroLote.toLowerCase()) ||
@@ -284,6 +388,12 @@ export default function FincasPage() {
         </div>
       </div>
 
+      {view === "DETALLE" && errorOperacion && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
+          {errorOperacion}
+        </div>
+      )}
+
       {/* DASHBOARD */}
       {view === 'DASHBOARD' ? (
         loadingFincas ? (
@@ -336,7 +446,8 @@ export default function FincasPage() {
                  <table className="w-full text-sm text-left">
                     <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-xs border-b border-slate-200">
                        <tr>
-                          <th className="px-4 py-3 w-28">Estado</th>
+                          <th className="px-4 py-3 min-w-[170px]">Terreno físico</th>
+                          <th className="px-4 py-3 min-w-[240px]">Ciclo de cultivo</th>
                           <th className="px-4 py-3 min-w-[120px]">Código</th>
                           <th className="px-4 py-3 min-w-[150px]">Cultivo</th>
                           {/* Columna Principal Editable */}
@@ -351,18 +462,49 @@ export default function FincasPage() {
                        </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                       {filteredLotes.map(lote => (
-                          <tr key={lote.id} className="hover:bg-slate-50/80 transition-colors group">
+                       {filteredLotes.map(lote => {
+                          const ciclos = ciclosPorLote[lote.id] ?? [];
+                          const cicloActivo = ciclos.find((ciclo) => (ciclo.cicloEstado ?? ciclo.estado) === "ABIERTO");
+                          return (
+                          <Fragment key={lote.id}>
+                          <tr className="hover:bg-slate-50/80 transition-colors group">
                              <td className="px-4 py-3">
-                                <select 
-                                   disabled={!puedeEditar}
-                                   value={lote.estado}
-                                   onChange={(e) => handleUpdateLote(lote.id, 'estado', e.target.value)}
-                                   className={`text-[10px] font-bold px-2 py-1 rounded-full border outline-none cursor-pointer shadow-sm ${lote.estado === 'ABIERTO' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}
-                                >
-                                   <option value="ABIERTO">ACTIVO</option>
-                                   <option value="CERRADO">INACTIVO</option>
-                                </select>
+                                <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${lote.activo === false ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}>
+                                  {lote.activo === false ? "INACTIVO" : "ACTIVO"}
+                                </span>
+                                {esAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void alternarActivo(lote)}
+                                    className="ml-2 inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 hover:text-emerald-700"
+                                  >
+                                    <Power size={12} /> {lote.activo === false ? "Reactivar" : "Desactivar"}
+                                  </button>
+                                )}
+                             </td>
+                             <td className="px-4 py-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${cicloActivo ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"}`}>
+                                    {cicloActivo ? `ABIERTO · ${cicloActivo.cicloCodigo ?? cicloActivo.codigo}` : "Sin ciclo activo"}
+                                  </span>
+                                  {puedeGestionarCiclos && cicloActivo && (
+                                    <button type="button" onClick={() => abrirModalCiclo(lote, "CERRAR")} className="text-[10px] font-bold text-rose-600 hover:underline">
+                                      Cerrar ciclo
+                                    </button>
+                                  )}
+                                  {puedeGestionarCiclos && !cicloActivo && lote.activo !== false && (
+                                    <button type="button" onClick={() => abrirModalCiclo(lote, "ABRIR")} className="text-[10px] font-bold text-emerald-700 hover:underline">
+                                      Abrir ciclo
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setLoteExpandidoId((actual) => actual === lote.id ? null : lote.id)}
+                                    className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800"
+                                  >
+                                    <Layers size={12} /> {loteExpandidoId === lote.id ? "Ocultar ciclos" : `Ciclos (${ciclos.length})`}
+                                  </button>
+                                </div>
                              </td>
                              <td className="px-4 py-3 font-bold text-slate-700">{lote.codigo}</td>
                              <td className="px-4 py-3 text-slate-600">
@@ -420,12 +562,144 @@ export default function FincasPage() {
                                 />
                              </td>
                           </tr>
-                       ))}
+                          {loteExpandidoId === lote.id && (
+                            <tr>
+                              <td colSpan={10} className="bg-slate-50 px-6 py-4">
+                                <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Historial de ciclos</h4>
+                                {ciclos.length === 0 ? (
+                                  <p className="text-xs text-slate-500">Este lote todavía no tiene ciclos registrados.</p>
+                                ) : (
+                                  <div className="flex flex-wrap gap-2">
+                                    {ciclos.map((ciclo) => {
+                                      const abierto = (ciclo.cicloEstado ?? ciclo.estado) === "ABIERTO";
+                                      return (
+                                        <div key={ciclo.cicloLoteId ?? ciclo.id} className={`rounded-lg border px-3 py-2 text-xs ${abierto ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                                          <p className={`font-bold ${abierto ? "text-emerald-800" : "text-slate-700"}`}>
+                                            {ciclo.cicloCodigo ?? ciclo.codigo} · {abierto ? "ABIERTO" : "CERRADO"}
+                                          </p>
+                                          <p className="mt-1 text-[10px] text-slate-500">
+                                            {ciclo.cultivo?.nombre ?? "Cultivo"} · Siembra: {ciclo.fechasiembra ? aFechaInputGT(ciclo.fechasiembra) : "—"} · Cierre: {ciclo.fechacierre ? aFechaInputGT(ciclo.fechacierre) : "—"}
+                                          </p>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                          </Fragment>
+                          );
+                       })}
                     </tbody>
                  </table>
               </div>
            </div>
         )
+      )}
+
+      {cicloModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-slate-800">
+                  {cicloModal.accion === "ABRIR" ? "Abrir nuevo ciclo" : "Cerrar ciclo"}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">Lote físico {cicloModal.lote.codigo}</p>
+              </div>
+              <button type="button" onClick={() => setCicloModal(null)} className="rounded-full p-2 text-slate-400 hover:bg-slate-100" aria-label="Cerrar modal">
+                <X size={18} />
+              </button>
+            </div>
+            {errorOperacion && (
+              <div role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                {errorOperacion}
+              </div>
+            )}
+            {cicloModal.accion === "ABRIR" ? (
+              <div className="space-y-4">
+                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Cultivo *
+                  <select
+                    value={cicloForm.cultivoId}
+                    onChange={(event) => setCicloForm((form) => ({ ...form, cultivoId: event.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm font-normal text-slate-800"
+                  >
+                    <option value="">Selecciona un cultivo</option>
+                    {cultivos.map((cultivo) => (
+                      <option key={cultivo.id} value={cultivo.id}>
+                        {cultivo.nombre}{cultivo.variedad ? ` · ${cultivo.variedad}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Código del ciclo *
+                  <input
+                    value={cicloForm.codigo}
+                    onChange={(event) => setCicloForm((form) => ({ ...form, codigo: event.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                    placeholder="Ej. 2026-01"
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Metros lineales
+                    <input
+                      type="number"
+                      min="0"
+                      value={cicloForm.metrosLineales}
+                      onChange={(event) => setCicloForm((form) => ({ ...form, metrosLineales: event.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                    />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                    <span className="inline-flex items-center gap-1"><Calendar size={12} /> Fecha de siembra</span>
+                    <input
+                      type="date"
+                      value={cicloForm.fechaSiembra}
+                      onChange={(event) => setCicloForm((form) => ({ ...form, fechaSiembra: event.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Observaciones
+                  <textarea
+                    value={cicloForm.observaciones}
+                    onChange={(event) => setCicloForm((form) => ({ ...form, observaciones: event.target.value }))}
+                    rows={3}
+                    className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                  />
+                </label>
+              </div>
+            ) : (
+              <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                Fecha de cierre (opcional)
+                <input
+                  type="date"
+                  value={cicloForm.fechaCierre}
+                  onChange={(event) => setCicloForm((form) => ({ ...form, fechaCierre: event.target.value }))}
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                />
+              </label>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" onClick={() => setCicloModal(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void guardarCiclo()}
+                disabled={guardandoCiclo || (cicloModal.accion === "ABRIR" && (!cicloForm.cultivoId || !cicloForm.codigo.trim()))}
+                className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {guardandoCiclo ? "Guardando..." : cicloModal.accion === "ABRIR" ? "Abrir ciclo" : "Cerrar ciclo"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* MODAL CREAR FINCA */}

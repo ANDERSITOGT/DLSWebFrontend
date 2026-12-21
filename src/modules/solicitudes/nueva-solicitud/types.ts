@@ -7,6 +7,10 @@ export type Lote = {
   id: string;
   codigo: string;
   cultivo: { nombre: string };
+  activo?: boolean;
+  cicloLoteId?: string | null;
+  cicloCodigo?: string | null;
+  cicloEstado?: "ABIERTO" | "CERRADO" | null;
 };
 
 export type Finca = {
@@ -38,6 +42,8 @@ export type ItemSolicitud = {
   fincaNombre: string;
   loteId: string;
   loteCodigo: string;
+  cicloLoteId?: string;
+  cicloCodigo?: string;
   notas: string;
 };
 
@@ -50,6 +56,7 @@ export type SolicitudPayload = {
     unidadid: string;
     cantidad: number;
     loteid: string;
+    cicloLoteId?: string;
     notas: string;
   }>;
   observaciones: string;

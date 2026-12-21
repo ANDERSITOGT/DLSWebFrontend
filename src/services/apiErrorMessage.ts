@@ -8,6 +8,15 @@ const MENSAJES_NEGOCIO: Record<string, string> = {
   PRODUCTO_SIN_COSTO:
     "No se pudo completar la operación: el producto no tiene precio de referencia (CPP) configurado. " +
     "Configúralo primero en Inventario (Producto → Precio de referencia) y vuelve a intentarlo.",
+  LOTE_SIN_CICLO_ABIERTO:
+    "Este lote no tiene un ciclo de cultivo abierto. Abre un ciclo antes de continuar.",
+  CICLO_NO_PERTENECE_A_LOTE:
+    "El ciclo seleccionado no pertenece al lote. Selecciona nuevamente el lote y su ciclo.",
+  LOTE_CON_CICLO_ABIERTO:
+    "No se puede desactivar el lote mientras tenga un ciclo abierto. Cierra primero el ciclo.",
+  CICLO_ABIERTO_EXISTENTE:
+    "El lote ya tiene un ciclo abierto. Cierra ese ciclo antes de abrir otro.",
+  CICLO_YA_CERRADO: "Este ciclo ya está cerrado.",
 };
 
 /**

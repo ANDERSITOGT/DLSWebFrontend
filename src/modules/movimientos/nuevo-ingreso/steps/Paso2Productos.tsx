@@ -64,6 +64,7 @@ export function Paso2Productos({ ctrl }: { ctrl: NuevoIngresoController }) {
           en lugar de superponerse sobre ellas. */}
       <ItemFormPanel
         key={productoCreado?.id ?? "nuevo"}
+        fincas={ctrl.fincas}
         initialItem={itemEnEdicion}
         buscarProductos={buscarProductos}
         onAgregar={handleAgregar}

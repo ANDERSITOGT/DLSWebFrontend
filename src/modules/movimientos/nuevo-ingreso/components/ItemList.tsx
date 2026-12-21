@@ -67,6 +67,16 @@ export function ItemList({
                     )}
                   </span>
                 </div>
+                {item.loteCodigo && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-500">
+                    <span>Lote {item.loteCodigo}</span>
+                    {item.cicloCodigo && (
+                      <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-[9px] text-emerald-700">
+                        Ciclo {item.cicloCodigo}
+                      </Badge>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Derecha: cantidad, costo, acciones */}

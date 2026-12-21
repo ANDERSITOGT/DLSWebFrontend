@@ -6,6 +6,19 @@ export type Bodega = { id: string; nombre: string }
 /** Proveedor mínimo para selectores. `nit` puede ser null en el backend. */
 export type Proveedor = { id: string; nombre: string; nit: string | null }
 
+export type LoteIngreso = {
+  id: string
+  codigo: string
+  cicloLoteId?: string | null
+  cicloCodigo?: string | null
+}
+
+export type FincaIngreso = {
+  id: string
+  nombre: string
+  lote: LoteIngreso[]
+}
+
 /** Producto devuelto por la búsqueda de autocompletado. */
 export type ProductoResult = {
   id: string
@@ -52,6 +65,10 @@ export type ItemIngreso = {
   nivelConfianza?: number
   /** Candidatos sugeridos por el OCR para vincular el ítem en 1 clic. */
   candidatos?: CandidatoProducto[]
+  loteId?: string
+  loteCodigo?: string
+  cicloLoteId?: string
+  cicloCodigo?: string
 }
 
 /** Payload exacto que espera POST /api/movimientos/ingreso. */
@@ -73,6 +90,8 @@ export type IngresoPayload = {
      * (No enviar el total de la línea: se multiplicaría dos veces.)
      */
     costo: number
+    loteId?: string
+    cicloLoteId?: string
   }>
 }
 

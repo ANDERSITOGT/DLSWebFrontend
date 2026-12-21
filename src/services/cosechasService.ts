@@ -22,6 +22,7 @@ export type BoletaCosecha = {
 
 export type CosechaPayload = {
   loteId: string;
+  cicloLoteId?: string;
   empacadoraId: string;
   fecha: string;
   libras_campo: number;
@@ -31,7 +32,16 @@ export type CosechaPayload = {
   observaciones: string;
 };
 
-export type CatalogoOption = { id: string; nombre?: string; codigo?: string; variedad?: string | null; finca?: { nombre: string } | null };
+export type CatalogoOption = {
+  id: string;
+  nombre?: string;
+  codigo?: string;
+  variedad?: string | null;
+  activo?: boolean;
+  cicloLoteId?: string | null;
+  cicloCodigo?: string | null;
+  finca?: { nombre: string } | null;
+};
 
 async function readJson(response: Response) {
   if (!response.ok) {
@@ -64,6 +74,7 @@ export const cosechasService = {
   async crearCosecha(payload: CosechaPayload): Promise<Cosecha> {
     const cosechaPayload: CosechaPayload = {
       loteId: payload.loteId,
+      cicloLoteId: payload.cicloLoteId,
       empacadoraId: payload.empacadoraId,
       fecha: payload.fecha,
       libras_campo: payload.libras_campo,

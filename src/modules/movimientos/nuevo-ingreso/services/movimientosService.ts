@@ -53,7 +53,10 @@ async function readJsonSafe(res: Response): Promise<unknown> {
 function mapIngresoError(error: unknown): never {
   if (error instanceof ApiError) {
     const mensaje = error.message || ""
-    if (error.status === 409 || /FACTURA_DUPLICADA|ya existe|duplicad/i.test(mensaje)) {
+    if (
+      error.businessCode === "FACTURA_DUPLICADA" ||
+      /FACTURA_DUPLICADA|factura.{0,30}(ya existe|duplicad)/i.test(mensaje)
+    ) {
       throw new FacturaDuplicadaError(
         mensaje || "Ya existe un ingreso registrado con esta factura.",
       )
