@@ -80,15 +80,20 @@ export default function FincasPage() {
   const [filtroLote, setFiltroLote] = useState("");
   const [ciclosPorLote, setCiclosPorLote] = useState<Record<string, CicloLote[]>>({});
   const [loteExpandidoId, setLoteExpandidoId] = useState<string | null>(null);
-  const [cicloModal, setCicloModal] = useState<{ lote: Lote; accion: "ABRIR" | "CERRAR" } | null>(null);
+  const [cicloModal, setCicloModal] = useState<{ lote: Lote; accion: "ABRIR" | "CERRAR" | "EDITAR"; ciclo?: CicloLote } | null>(null);
   const [errorOperacion, setErrorOperacion] = useState<string | null>(null);
   const [guardandoCiclo, setGuardandoCiclo] = useState(false);
   const [cicloForm, setCicloForm] = useState({
     cultivoId: "",
     codigo: "",
     metrosLineales: "",
+    areaManzanas: "",
+    areaHectareas: "",
     fechaSiembra: "",
     fechaCierre: "",
+    diasAtraso: "",
+    lbsMzEstimado: "",
+    fechaEstimadaCosecha: "",
     observaciones: "",
   });
   const puedeGestionarCiclos = ["ADMIN", "BODEGUERO"].includes(user?.rol || "");
@@ -269,11 +274,34 @@ export default function FincasPage() {
       cultivoId: lote.cultivo.id,
       codigo: "",
       metrosLineales: "",
+      areaManzanas: "",
+      areaHectareas: "",
       fechaSiembra: "",
       fechaCierre: "",
+      diasAtraso: "",
+      lbsMzEstimado: "",
+      fechaEstimadaCosecha: "",
       observaciones: "",
     });
     setCicloModal({ lote, accion });
+  };
+
+  const abrirEdicionProyeccion = (lote: Lote, ciclo: CicloLote) => {
+    setErrorOperacion(null);
+    setCicloForm({
+      cultivoId: ciclo.cultivoId ?? ciclo.cultivo?.id ?? lote.cultivo.id,
+      codigo: ciclo.cicloCodigo ?? ciclo.codigo,
+      metrosLineales: String(ciclo.areametroslineales ?? ""),
+      areaManzanas: String(ciclo.areamanzanas ?? ""),
+      areaHectareas: String(ciclo.areahectareas ?? ""),
+      fechaSiembra: aFechaInputGT(ciclo.fechasiembra),
+      fechaCierre: "",
+      diasAtraso: String(ciclo.diasAtraso ?? ciclo.dias_atraso ?? ""),
+      lbsMzEstimado: String(ciclo.lbsMzEstimado ?? ciclo.lbs_mz_estimado ?? ""),
+      fechaEstimadaCosecha: aFechaInputGT(ciclo.fechaEstimadaCosecha ?? ciclo.fecha_estimada_cosecha),
+      observaciones: ciclo.observaciones ?? "",
+    });
+    setCicloModal({ lote, accion: "EDITAR", ciclo });
   };
 
   const guardarCiclo = async () => {
@@ -286,17 +314,20 @@ export default function FincasPage() {
         await lotesService.abrirCiclo(cicloModal.lote.id, {
           cultivoId: cicloForm.cultivoId,
           codigo: cicloForm.codigo.trim(),
-          ...(Number.isFinite(metros) && metros > 0
-            ? {
-                areametroslineales: metros,
-                areamanzanas: metros / 7000,
-                areahectareas: metros / 10000,
-              }
-            : {}),
+          ...(Number.isFinite(metros) && metros > 0 ? { areametroslineales: metros } : {}),
+          ...(cicloForm.areaManzanas !== ""
+            ? { areamanzanas: Number(cicloForm.areaManzanas) }
+            : Number.isFinite(metros) && metros > 0 ? { areamanzanas: metros / 7000 } : {}),
+          ...(cicloForm.areaHectareas !== ""
+            ? { areahectareas: Number(cicloForm.areaHectareas) }
+            : Number.isFinite(metros) && metros > 0 ? { areahectareas: metros / 10000 } : {}),
           ...(cicloForm.fechaSiembra ? { fechasiembra: fechaDiaAISO(cicloForm.fechaSiembra) } : {}),
+          ...(cicloForm.diasAtraso !== "" ? { diasAtraso: Number(cicloForm.diasAtraso) } : {}),
+          ...(cicloForm.lbsMzEstimado !== "" ? { lbsMzEstimado: Number(cicloForm.lbsMzEstimado) } : {}),
+          ...(cicloForm.fechaEstimadaCosecha ? { fechaEstimadaCosecha: fechaDiaAISO(cicloForm.fechaEstimadaCosecha) } : {}),
           ...(cicloForm.observaciones.trim() ? { observaciones: cicloForm.observaciones.trim() } : {}),
         });
-      } else {
+      } else if (cicloModal.accion === "CERRAR") {
         const cicloAbierto = (ciclosPorLote[cicloModal.lote.id] ?? []).find(
           (ciclo) => (ciclo.cicloEstado ?? ciclo.estado) === "ABIERTO",
         );
@@ -305,6 +336,21 @@ export default function FincasPage() {
           cicloModal.lote.id,
           cicloAbierto.cicloLoteId ?? cicloAbierto.id,
           cicloForm.fechaCierre ? fechaDiaAISO(cicloForm.fechaCierre) : undefined,
+        );
+      } else if (cicloModal.ciclo) {
+        await lotesService.actualizarCiclo(
+          cicloModal.lote.id,
+          cicloModal.ciclo.cicloLoteId ?? cicloModal.ciclo.id,
+          {
+            ...(cicloForm.diasAtraso !== "" ? { diasAtraso: Number(cicloForm.diasAtraso) } : {}),
+            ...(cicloForm.lbsMzEstimado !== "" ? { lbsMzEstimado: Number(cicloForm.lbsMzEstimado) } : {}),
+            ...(cicloForm.fechaEstimadaCosecha ? { fechaEstimadaCosecha: fechaDiaAISO(cicloForm.fechaEstimadaCosecha) } : {}),
+            ...(cicloForm.areaManzanas !== "" ? { areamanzanas: Number(cicloForm.areaManzanas) } : {}),
+            ...(cicloForm.metrosLineales !== "" ? { areametroslineales: Number(cicloForm.metrosLineales) } : {}),
+            ...(cicloForm.areaHectareas !== "" ? { areahectareas: Number(cicloForm.areaHectareas) } : {}),
+            ...(cicloForm.fechaSiembra ? { fechasiembra: fechaDiaAISO(cicloForm.fechaSiembra) } : {}),
+            observaciones: cicloForm.observaciones,
+          },
         );
       }
       setCicloModal(null);
@@ -580,6 +626,11 @@ export default function FincasPage() {
                                           <p className="mt-1 text-[10px] text-slate-500">
                                             {ciclo.cultivo?.nombre ?? "Cultivo"} · Siembra: {ciclo.fechasiembra ? aFechaInputGT(ciclo.fechasiembra) : "—"} · Cierre: {ciclo.fechacierre ? aFechaInputGT(ciclo.fechacierre) : "—"}
                                           </p>
+                                          {puedeGestionarCiclos && (
+                                            <button type="button" onClick={() => abrirEdicionProyeccion(lote, ciclo)} className="mt-1 font-bold text-emerald-700 hover:underline">
+                                              Editar proyección
+                                            </button>
+                                          )}
                                         </div>
                                       );
                                     })}
@@ -604,7 +655,7 @@ export default function FincasPage() {
             <div className="mb-5 flex items-start justify-between">
               <div>
                 <h2 className="text-xl font-bold text-slate-800">
-                  {cicloModal.accion === "ABRIR" ? "Abrir nuevo ciclo" : "Cerrar ciclo"}
+                  {cicloModal.accion === "ABRIR" ? "Abrir nuevo ciclo" : cicloModal.accion === "EDITAR" ? "Editar proyección del ciclo" : "Cerrar ciclo"}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">Lote físico {cicloModal.lote.codigo}</p>
               </div>
@@ -617,8 +668,9 @@ export default function FincasPage() {
                 {errorOperacion}
               </div>
             )}
-            {cicloModal.accion === "ABRIR" ? (
+            {cicloModal.accion !== "CERRAR" ? (
               <div className="space-y-4">
+                {cicloModal.accion === "ABRIR" && <>
                 <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
                   Cultivo *
                   <select
@@ -643,6 +695,7 @@ export default function FincasPage() {
                     placeholder="Ej. 2026-01"
                   />
                 </label>
+                </>}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
                     Metros lineales
@@ -655,6 +708,28 @@ export default function FincasPage() {
                     />
                   </label>
                   <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Área (Mz)
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={cicloForm.areaManzanas}
+                      onChange={(event) => setCicloForm((form) => ({ ...form, areaManzanas: event.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                    />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Área (Ha)
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={cicloForm.areaHectareas}
+                      onChange={(event) => setCicloForm((form) => ({ ...form, areaHectareas: event.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
+                    />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
                     <span className="inline-flex items-center gap-1"><Calendar size={12} /> Fecha de siembra</span>
                     <input
                       type="date"
@@ -662,6 +737,19 @@ export default function FincasPage() {
                       onChange={(event) => setCicloForm((form) => ({ ...form, fechaSiembra: event.target.value }))}
                       className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800"
                     />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Días de atraso
+                    <input type="number" step="1" value={cicloForm.diasAtraso} onChange={(event) => setCicloForm((form) => ({ ...form, diasAtraso: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800" />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Lbs/Mz estimados
+                    <input type="number" min="0" step="0.01" value={cicloForm.lbsMzEstimado} onChange={(event) => setCicloForm((form) => ({ ...form, lbsMzEstimado: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800" />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-slate-500 sm:col-span-2">
+                    Fecha estimada de cosecha
+                    <input type="date" value={cicloForm.fechaEstimadaCosecha} onChange={(event) => setCicloForm((form) => ({ ...form, fechaEstimadaCosecha: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal text-slate-800" />
+                    {cicloModal.accion === "ABRIR" && <span className="mt-1 block text-[11px] font-normal normal-case text-slate-500">Si se deja vacía y el cultivo tiene días configurados, se calcula automáticamente.</span>}
                   </label>
                 </div>
                 <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
@@ -695,7 +783,7 @@ export default function FincasPage() {
                 disabled={guardandoCiclo || (cicloModal.accion === "ABRIR" && (!cicloForm.cultivoId || !cicloForm.codigo.trim()))}
                 className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
               >
-                {guardandoCiclo ? "Guardando..." : cicloModal.accion === "ABRIR" ? "Abrir ciclo" : "Cerrar ciclo"}
+                {guardandoCiclo ? "Guardando..." : cicloModal.accion === "ABRIR" ? "Abrir ciclo" : cicloModal.accion === "EDITAR" ? "Guardar proyección" : "Cerrar ciclo"}
               </button>
             </div>
           </div>

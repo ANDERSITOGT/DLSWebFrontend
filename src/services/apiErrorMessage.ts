@@ -17,6 +17,16 @@ const MENSAJES_NEGOCIO: Record<string, string> = {
   CICLO_ABIERTO_EXISTENTE:
     "El lote ya tiene un ciclo abierto. Cierra ese ciclo antes de abrir otro.",
   CICLO_YA_CERRADO: "Este ciclo ya está cerrado.",
+  BOLETA_DUPLICADA:
+    "Ya existe una boleta activa con ese número para esta empacadora. Revisa el folio antes de guardar.",
+  BOLETA_SALDO_EXCEDIDO:
+    "Las libras de este desglose superan el saldo pendiente de la boleta. Ajusta la cantidad o revisa los desgloses existentes.",
+  BOLETA_LIBRAS_MENOR_A_ASIGNADO:
+    "No se puede reducir el total de libras por debajo de lo ya asignado a sus cosechas.",
+  BOLETA_CON_COSECHAS:
+    "No se puede anular esta boleta mientras tenga desgloses. Elimina primero sus cosechas si corresponde.",
+  BOLETA_ANULADA: "Esta boleta está anulada y no admite cambios ni nuevos desgloses.",
+  BOLETA_LIQUIDADA: "Esta boleta ya está liquidada y no admite cambios ni eliminación de desgloses.",
 };
 
 /**

@@ -14,6 +14,12 @@ export type CicloLote = {
   areahectareas?: number | null
   fechasiembra?: string | null
   fechacierre?: string | null
+  diasAtraso?: number | null
+  dias_atraso?: number | null
+  lbsMzEstimado?: number | null
+  lbs_mz_estimado?: number | null
+  fechaEstimadaCosecha?: string | null
+  fecha_estimada_cosecha?: string | null
   observaciones?: string | null
 }
 
@@ -24,8 +30,13 @@ export type NuevoCicloLote = {
   areametroslineales?: number
   areahectareas?: number
   fechasiembra?: string
+  diasAtraso?: number
+  lbsMzEstimado?: number
+  fechaEstimadaCosecha?: string
   observaciones?: string
 }
+
+export type ActualizarCicloLote = Partial<Omit<NuevoCicloLote, "cultivoId" | "codigo">>
 
 async function readJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T
@@ -47,6 +58,17 @@ export const lotesService = {
       method: "POST",
       body: JSON.stringify(payload),
     })
+    return readJson<CicloLote>(response)
+  },
+
+  async actualizarCiclo(loteId: string, cicloId: string, payload: ActualizarCicloLote): Promise<CicloLote> {
+    const response = await apiFetch(
+      `/api/lotes/${encodeURIComponent(loteId)}/ciclos/${encodeURIComponent(cicloId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    )
     return readJson<CicloLote>(response)
   },
 

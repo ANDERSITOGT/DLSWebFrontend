@@ -63,5 +63,11 @@ export async function fetchDashboard(modulo: Modulo, dias = 7): Promise<Dashboar
     );
   }
 
-  return res.json();
+  const data = await res.json() as DashboardResponse;
+  return {
+    ...data,
+    alertas: data.alertas.map((alerta) => alerta.id === "boletas-pendientes"
+      ? { ...alerta, ruta: "/cosechas/boletas?soloPendientes=true" }
+      : alerta),
+  };
 }

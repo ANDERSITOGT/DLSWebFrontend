@@ -36,8 +36,8 @@ export function mockDashboard(modulo: Modulo, dias: number, rol?: Rol): Dashboar
         { id: "vendidas", label: "Vendidas", value: 2100, total: 3000, formato: "libras" },
       ],
       alertas: [
+        { id: "boletas-pendientes", nivel: "warning", titulo: "Boletas pendientes", descripcion: "Hay libras recibidas sin asignar a ciclos.", cantidad: 2, ruta: "/cosechas/boletas?soloPendientes=true" },
         { id: "sin-cosecha", nivel: "warning", titulo: "2 lotes sin cosecha", descripcion: "Sin registros en 7 días.", cantidad: 2, ruta: "/cosechas/registro" },
-        { id: "sin-boleta", nivel: "danger", titulo: "1 cosecha sin boleta", descripcion: "Falta número de boleta.", cantidad: 1, ruta: "/cosechas/registro" },
       ],
     };
   }

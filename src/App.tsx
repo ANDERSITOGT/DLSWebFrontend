@@ -74,6 +74,8 @@ function AppContent() {
                 <Route path="/cosechas" element={<Navigate to="/" replace />} />
                 <Route path="/cosechas/fincas" element={<RequireModule modulo="COSECHAS"><FincasPage /></RequireModule>} />
                 <Route path="/cosechas/registro" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
+                <Route path="/cosechas/boletas" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
+                <Route path="/cosechas/balance" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
                 
               </Routes>
             </MainLayout>

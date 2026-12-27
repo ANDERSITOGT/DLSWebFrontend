@@ -59,9 +59,21 @@ export const cosechasNavigation: NavigationItem[] = [
     description: "Consulta y administra las fincas registradas.",
   },
   {
-    label: "Cosechas",
+    label: "Balance",
+    to: "/cosechas/balance",
+    icon: Sprout,
+    description: "Compara proyección y cosecha real por ciclo.",
+  },
+  {
+    label: "Boletas",
+    to: "/cosechas/boletas",
+    icon: FileText,
+    description: "Gestiona boletas de recepción y desgloses.",
+  },
+  {
+    label: "Historial",
     to: "/cosechas/registro",
     icon: Sprout,
-    description: "Registra y consulta la producción de las cosechas.",
+    description: "Consulta las cosechas registradas por ciclo.",
   },
 ];
