@@ -14,6 +14,7 @@ import {
   Layers,
   Calendar
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { apiFetch } from "@/services/api";
 import { aFechaInputGT, fechaDiaAISO } from "@/modules/movimientos/utils/format";
@@ -62,7 +63,8 @@ export default function FincasPage() {
   const { token, user } = useAuth();
   
   // PERMISOS
-  const puedeEditar = ["ADMIN", "BODEGUERO", "VISOR", "COSECHA"].includes(user?.rol || "");
+  const puedeEditar = ["ADMIN", "BODEGUERO", "COSECHA"].includes(user?.rol || "");
+  const puedeVerAnalisisCosechas = ["ADMIN", "COSECHA"].includes(user?.rol || "");
 
   // VISTAS
   const [view, setView] = useState<'DASHBOARD' | 'DETALLE'>('DASHBOARD');
@@ -630,6 +632,14 @@ export default function FincasPage() {
                                             <button type="button" onClick={() => abrirEdicionProyeccion(lote, ciclo)} className="mt-1 font-bold text-emerald-700 hover:underline">
                                               Editar proyección
                                             </button>
+                                          )}
+                                          {puedeVerAnalisisCosechas && (
+                                            <Link
+                                              to={`/cosechas/ciclos/${ciclo.cicloLoteId ?? ciclo.id}`}
+                                              className="ml-3 mt-1 inline-block font-bold text-sky-700 hover:underline"
+                                            >
+                                              Ver análisis
+                                            </Link>
                                           )}
                                         </div>
                                       );

@@ -17,6 +17,7 @@ import ProveedoresPage from "./pages/proveedores/ProveedoresPage";
 import FincasPage from "./pages/fincas/FincasPage";
 import { EdicionCriticaPage } from './modules/configuracion/EdicionCriticaPage';
 import { CosechasPage } from "./modules/cosechas/CosechasPage";
+import { CicloAnalisisPage } from "./modules/cosechas/CicloAnalisisPage";
 
 
 // Importar los Providers
@@ -76,6 +77,7 @@ function AppContent() {
                 <Route path="/cosechas/registro" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
                 <Route path="/cosechas/boletas" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
                 <Route path="/cosechas/balance" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
+                <Route path="/cosechas/ciclos/:cicloLoteId" element={<RequireModule modulo="COSECHAS"><CicloAnalisisPage /></RequireModule>} />
                 
               </Routes>
             </MainLayout>

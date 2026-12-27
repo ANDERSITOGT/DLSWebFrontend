@@ -27,6 +27,13 @@ const MENSAJES_NEGOCIO: Record<string, string> = {
     "No se puede anular esta boleta mientras tenga desgloses. Elimina primero sus cosechas si corresponde.",
   BOLETA_ANULADA: "Esta boleta está anulada y no admite cambios ni nuevos desgloses.",
   BOLETA_LIQUIDADA: "Esta boleta ya está liquidada y no admite cambios ni eliminación de desgloses.",
+  CICLO_NO_ENCONTRADO: "No se encontró el ciclo de cultivo solicitado.",
+  PAGINACION_INVALIDA: "Los valores de página o tamaño de página no son válidos.",
+  ORDEN_INVALIDO: "La columna o dirección de ordenamiento no es válida.",
+  FILTRO_INVALIDO: "Uno de los filtros enviados no es válido.",
+  FECHA_INVALIDA: "La fecha indicada no es válida.",
+  RANGO_FECHAS_INVALIDO: "El rango de fechas no es válido.",
+  RANGO_LIBRAS_INVALIDO: "El rango de libras no es válido.",
 };
 
 /**

@@ -1,7 +1,7 @@
 import { apiFetch } from "./api";
 import type { Cosecha } from "./cosechasService";
 
-export type EstadoBoleta = "PENDIENTE" | "DESGLOSADA" | "LIQUIDADA" | "ANULADA" | string;
+export type EstadoBoleta = "PENDIENTE" | "DESGLOSADA" | "LIQUIDADA" | "ANULADA";
 
 export type BoletaCosecha = {
   id: string;
@@ -24,6 +24,10 @@ export type BoletaCosecha = {
   totalCosechas?: number;
   cosecha?: Cosecha[];
   cosechas?: Cosecha[];
+};
+
+export type BoletaCosechaFila = BoletaCosecha & {
+  librasFiltradas: number | null;
 };
 
 export type BoletaCosechaPayload = {
@@ -51,12 +55,33 @@ export type DesgloseCosechaPayload = {
 export type BoletasFiltros = {
   page?: number;
   limit?: number;
-  estado?: string;
+  estado?: EstadoBoleta;
   empacadoraId?: string;
+  fincaId?: string;
+  loteId?: string;
+  cicloLoteId?: string;
+  cultivoId?: string;
+  estadoCiclo?: "ABIERTO" | "CERRADO";
   fechaInicio?: string;
   fechaFin?: string;
   soloPendientes?: boolean;
+  conRechazo?: boolean;
+  lbsMin?: number;
+  lbsMax?: number;
   q?: string;
+  sortBy?: "fechaEnvio" | "numeroBoleta" | "empacadora" | "estado" | "libras" | "librasRechazo" | "librasVendidas" | "createdat";
+  sortDir?: "asc" | "desc";
+};
+
+export type BoletasResumen = {
+  totalBoletas: number;
+  totalLibras: number;
+  totalLibrasAsignadas: number;
+  totalLibrasPendientes: number;
+  totalLibrasRechazo: number;
+  totalLibrasVendidas: number;
+  boletasPendientes: number;
+  totalLibrasFiltradas: number | null;
 };
 
 export type BoletasPaginadas = {
@@ -65,7 +90,8 @@ export type BoletasPaginadas = {
   limit: number;
   total: number;
   totalPages: number;
-  boletas: BoletaCosecha[];
+  resumen: BoletasResumen;
+  boletas: BoletaCosechaFila[];
 };
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -83,6 +109,22 @@ function queryString(params: BoletasFiltros) {
 export const boletasCosechaService = {
   async listar(filtros: BoletasFiltros = {}): Promise<BoletasPaginadas> {
     return readJson(await apiFetch(`/api/boletas-cosecha${queryString(filtros)}`));
+  },
+
+  async exportar(filtros: BoletasFiltros = {}): Promise<void> {
+    const exportFiltros = { ...filtros };
+    delete exportFiltros.page;
+    delete exportFiltros.limit;
+    const response = await apiFetch(`/api/boletas-cosecha/export${queryString(exportFiltros)}`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "boletas_cosecha.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 
   async obtener(id: string): Promise<BoletaCosecha> {

@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Loader2, Plus, Search } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileText, Loader2, Plus, Search } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Badge } from "@/components/ui/Badge";
 import { BuscadorSelect, type BuscadorSelectOption } from "@/components/ui/BuscadorSelect";
 import { Button } from "@/components/ui/button";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { apiFetch } from "@/services/api";
-import { boletasCosechaService, type BoletaCosecha, type BoletaCosechaPayload } from "@/services/boletasCosechaService";
+import { boletasCosechaService, type BoletaCosecha, type BoletaCosechaFila, type BoletaCosechaPayload, type BoletasFiltros, type BoletasResumen, type EstadoBoleta } from "@/services/boletasCosechaService";
 import { cosechasService, type CatalogoOption } from "@/services/cosechasService";
 import { lotesService, type CicloLote } from "@/services/lotesService";
 import { mensajeDeApiError } from "@/services/apiErrorMessage";
@@ -40,24 +41,26 @@ const statusClass: Record<string, string> = {
   LIQUIDADA: "bg-emerald-100 text-emerald-800",
   ANULADA: "bg-rose-100 text-rose-800",
 };
+const sortFields: NonNullable<BoletasFiltros["sortBy"]>[] = [
+  "fechaEnvio", "numeroBoleta", "empacadora", "estado", "libras", "librasRechazo", "librasVendidas", "createdat",
+];
+const boletaStates: EstadoBoleta[] = ["PENDIENTE", "DESGLOSADA", "LIQUIDADA", "ANULADA"];
 
 const libras = (value: number | null | undefined) => `${Number(value ?? 0).toLocaleString("es-GT", { maximumFractionDigits: 2 })} lb`;
 const inputClass = "mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-sm outline-none focus:border-emerald-500 focus:bg-white";
 
 export function BoletasCosechaTab() {
-  const [searchParams] = useSearchParams();
-  const [boletas, setBoletas] = useState<BoletaCosecha[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [boletas, setBoletas] = useState<BoletaCosechaFila[]>([]);
+  const [resumen, setResumen] = useState<BoletasResumen | null>(null);
   const [empacadoras, setEmpacadoras] = useState<CatalogoOption[]>([]);
   const [fincas, setFincas] = useState<Finca[]>([]);
-  const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
-  const [estado, setEstado] = useState("");
-  const [empacadoraId, setEmpacadoraId] = useState("");
-  const [fechaInicio, setFechaInicio] = useState("");
-  const [fechaFin, setFechaFin] = useState("");
-  const [soloPendientes, setSoloPendientes] = useState(searchParams.get("soloPendientes") === "true");
-  const [q, setQ] = useState("");
+  const [cultivos, setCultivos] = useState<CatalogoOption[]>([]);
+  const [filtroLotes, setFiltroLotes] = useState<Lote[]>([]);
+  const [filtroCiclos, setFiltroCiclos] = useState<CicloLote[]>([]);
+  const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modal, setModal] = useState<"crear" | "editar" | null>(null);
@@ -80,39 +83,100 @@ export function BoletasCosechaTab() {
   const [motivoAnulacion, setMotivoAnulacion] = useState("");
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailBusy, setDetailBusy] = useState(false);
+  const [desglosePorEliminar, setDesglosePorEliminar] = useState<string | null>(null);
+
+  const page = Number(searchParams.get("page") || 1);
+  const limit = Number(searchParams.get("limit") || 20);
+  const requestedEstado = searchParams.get("estado");
+  const estado = boletaStates.find((value) => value === requestedEstado) ?? "";
+  const empacadoraId = searchParams.get("empacadoraId") ?? "";
+  const fechaInicio = searchParams.get("fechaInicio") ?? "";
+  const fechaFin = searchParams.get("fechaFin") ?? "";
+  const soloPendientes = searchParams.get("soloPendientes") === "true";
+  const q = searchParams.get("q") ?? "";
+  const filterFincaId = searchParams.get("fincaId") ?? "";
+  const filterLoteId = searchParams.get("loteId") ?? "";
+  const filterCicloId = searchParams.get("cicloLoteId") ?? "";
+  const cultivoId = searchParams.get("cultivoId") ?? "";
+  const requestedEstadoCiclo = searchParams.get("estadoCiclo");
+  const estadoCiclo = requestedEstadoCiclo === "ABIERTO" || requestedEstadoCiclo === "CERRADO" ? requestedEstadoCiclo : "";
+  const conRechazo = searchParams.get("conRechazo") ?? "";
+  const lbsMin = searchParams.get("lbsMin") ?? "";
+  const lbsMax = searchParams.get("lbsMax") ?? "";
+  const requestedSort = searchParams.get("sortBy");
+  const sortBy = sortFields.find((field) => field === requestedSort) ?? "fechaEnvio";
+  const sortDir = searchParams.get("sortDir") === "asc" ? "asc" : "desc";
+  const filtros = useMemo<BoletasFiltros>(() => ({
+    page, limit, estado: estado || undefined, empacadoraId: empacadoraId || undefined,
+    fincaId: filterFincaId || undefined, loteId: filterLoteId || undefined,
+    cicloLoteId: filterCicloId || undefined, cultivoId: cultivoId || undefined,
+    estadoCiclo: estadoCiclo || undefined,
+    fechaInicio: fechaInicio || undefined, fechaFin: fechaFin || undefined,
+    soloPendientes: soloPendientes || undefined,
+    conRechazo: conRechazo === "" ? undefined : conRechazo === "true",
+    lbsMin: lbsMin === "" ? undefined : Number(lbsMin),
+    lbsMax: lbsMax === "" ? undefined : Number(lbsMax),
+    q: q.trim() || undefined,
+    sortBy: sortBy as BoletasFiltros["sortBy"],
+    sortDir,
+  }), [page, limit, estado, empacadoraId, filterFincaId, filterLoteId, filterCicloId, cultivoId, estadoCiclo, fechaInicio, fechaFin, soloPendientes, conRechazo, lbsMin, lbsMax, q, sortBy, sortDir]);
+
+  const changeParam = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key !== "page") next.delete("page");
+    if (key === "fincaId") { next.delete("loteId"); next.delete("cicloLoteId"); }
+    if (key === "loteId") next.delete("cicloLoteId");
+    setSearchParams(next);
+  };
 
   const cargar = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const resultado = await boletasCosechaService.listar({
-        page, limit: 20, estado: estado || undefined, empacadoraId: empacadoraId || undefined,
-        fechaInicio: fechaInicio || undefined, fechaFin: fechaFin || undefined, soloPendientes, q: q.trim() || undefined,
-      });
+      const resultado = await boletasCosechaService.listar(filtros);
       setBoletas(resultado.boletas);
+      setResumen(resultado.resumen);
       setTotal(resultado.total);
-      setTotalPages(resultado.totalPages || 1);
+      setTotalPages(resultado.totalPages);
     } catch (loadError) {
       setError(mensajeDeApiError(loadError, null, "No se pudieron cargar las boletas."));
     } finally {
       setLoading(false);
     }
-  }, [page, estado, empacadoraId, fechaInicio, fechaFin, soloPendientes, q]);
+  }, [filtros]);
 
   useEffect(() => { void cargar(); }, [cargar]);
-  useEffect(() => {
-    setSoloPendientes(searchParams.get("soloPendientes") === "true");
-    setPage(1);
-  }, [searchParams]);
   useEffect(() => {
     Promise.all([
       cosechasService.getEmpacadoras(),
       apiFetch("/api/fincas").then((response) => response.json() as Promise<Finca[]>),
-    ]).then(([loadedEmpacadoras, loadedFincas]) => {
+      cosechasService.getCultivos(),
+    ]).then(([loadedEmpacadoras, loadedFincas, loadedCultivos]) => {
       setEmpacadoras(loadedEmpacadoras);
       setFincas(loadedFincas);
+      setCultivos(loadedCultivos);
     }).catch((loadError: unknown) => setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los catálogos.")));
   }, []);
+  useEffect(() => {
+    let active = true;
+    setFiltroLotes([]);
+    if (!filterFincaId) return;
+    apiFetch(`/api/fincas/${encodeURIComponent(filterFincaId)}/lotes`)
+      .then((response) => response.json() as Promise<Lote[]>)
+      .then((loaded) => { if (active) setFiltroLotes(loaded); })
+      .catch((loadError: unknown) => { if (active) setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los lotes.")); });
+    return () => { active = false; };
+  }, [filterFincaId]);
+  useEffect(() => {
+    let active = true;
+    setFiltroCiclos([]);
+    if (!filterLoteId) return;
+    lotesService.getCiclos(filterLoteId).then((loaded) => { if (active) setFiltroCiclos(loaded); })
+      .catch((loadError: unknown) => { if (active) setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los ciclos.")); });
+    return () => { active = false; };
+  }, [filterLoteId]);
 
   const saldoActual = Number(detalle?.librasPendientes ?? (
     Number(detalle?.libras ?? 0) - Number(detalle?.librasAsignadas ?? 0)
@@ -266,7 +330,7 @@ export function BoletasCosechaTab() {
   };
 
   const eliminarDesglose = async (cosechaId: string) => {
-    if (!seleccionada || !window.confirm("¿Eliminar este desglose de cosecha?")) return;
+    if (!seleccionada) return;
     setDetailBusy(true);
     setDetailError(null);
     try {
@@ -279,6 +343,40 @@ export function BoletasCosechaTab() {
       setDetailBusy(false);
     }
   };
+
+  const exportar = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      await boletasCosechaService.exportar(filtros);
+    } catch (exportError) {
+      setError(mensajeDeApiError(exportError, null, "No se pudieron exportar las boletas."));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const limpiarFiltros = () => {
+    setSearchParams(new URLSearchParams({ limit: String(limit) }));
+  };
+
+  const sortClick = (field: NonNullable<BoletasFiltros["sortBy"]>) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("sortBy", field);
+    next.set("sortDir", sortBy === field && sortDir === "desc" ? "asc" : "desc");
+    next.delete("page");
+    setSearchParams(next);
+  };
+
+  const sortHeader = (label: string, field: NonNullable<BoletasFiltros["sortBy"]>) =>
+    <button type="button" onClick={() => sortClick(field)} className="whitespace-nowrap hover:text-emerald-700">
+      {label}{sortBy === field ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+    </button>;
+
+  const filtroPorDesglose = Boolean(filterFincaId || filterLoteId || filterCicloId || cultivoId);
+  const filtrosActivos = Object.entries(filtros).filter(([key, value]) =>
+    !["page", "limit", "sortBy", "sortDir"].includes(key) && value !== undefined && value !== "",
+  );
 
   const anularBoleta = async () => {
     if (!seleccionada || !motivoAnulacion.trim()) {
@@ -311,36 +409,57 @@ export function BoletasCosechaTab() {
         </button>
       </div>
 
-      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 xl:grid-cols-6">
+      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 xl:grid-cols-4">
+        <label className="relative text-xs font-semibold text-slate-500">Buscar folio / envío / trazabilidad
+          <Search size={16} className="absolute left-3 top-9 text-slate-400" />
+          <input className={`${inputClass} pl-9`} value={q} onChange={(event) => changeParam("q", event.target.value)} placeholder="Buscar..." />
+        </label>
         <label className="text-xs font-semibold text-slate-500">Estado
-          <select className={inputClass} value={estado} onChange={(event) => { setEstado(event.target.value); setPage(1); }}>
+          <select className={inputClass} value={estado} onChange={(event) => changeParam("estado", event.target.value)}>
             <option value="">Todos</option><option>PENDIENTE</option><option>DESGLOSADA</option><option>LIQUIDADA</option><option>ANULADA</option>
           </select>
         </label>
         <label className="text-xs font-semibold text-slate-500">Empacadora
-          <select className={inputClass} value={empacadoraId} onChange={(event) => { setEmpacadoraId(event.target.value); setPage(1); }}>
+          <select className={inputClass} value={empacadoraId} onChange={(event) => changeParam("empacadoraId", event.target.value)}>
             <option value="">Todas</option>{empacadoras.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
           </select>
         </label>
-        <label className="text-xs font-semibold text-slate-500">Fecha envío desde<input type="date" className={inputClass} value={fechaInicio} onChange={(event) => { setFechaInicio(event.target.value); setPage(1); }} /></label>
-        <label className="text-xs font-semibold text-slate-500">Fecha envío hasta<input type="date" className={inputClass} value={fechaFin} onChange={(event) => { setFechaFin(event.target.value); setPage(1); }} /></label>
-        <label className="relative text-xs font-semibold text-slate-500">Buscar folio / envío / trazabilidad
-          <Search size={16} className="absolute left-3 top-9 text-slate-400" />
-          <input className={`${inputClass} pl-9`} value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} placeholder="Buscar..." />
-        </label>
+        <label className="text-xs font-semibold text-slate-500">Fecha envío desde<input type="date" className={inputClass} value={fechaInicio} onChange={(event) => changeParam("fechaInicio", event.target.value)} /></label>
+        <label className="text-xs font-semibold text-slate-500">Fecha envío hasta<input type="date" className={inputClass} value={fechaFin} onChange={(event) => changeParam("fechaFin", event.target.value)} /></label>
+        <label className="text-xs font-semibold text-slate-500">Finca<select className={inputClass} value={filterFincaId} onChange={(event) => changeParam("fincaId", event.target.value)}><option value="">Todas</option>{fincas.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-500">Lote<select className={inputClass} value={filterLoteId} disabled={!filterFincaId} onChange={(event) => changeParam("loteId", event.target.value)}><option value="">Todos</option>{filtroLotes.map((item) => <option key={item.id} value={item.id}>{item.codigo}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-500">Ciclo<select className={inputClass} value={filterCicloId} disabled={!filterLoteId} onChange={(event) => changeParam("cicloLoteId", event.target.value)}><option value="">Todos</option>{filtroCiclos.map((item) => <option key={item.cicloLoteId ?? item.id} value={item.cicloLoteId ?? item.id}>{item.cicloCodigo ?? item.codigo} · {item.cicloEstado ?? item.estado}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-500">Cultivo<select className={inputClass} value={cultivoId} onChange={(event) => changeParam("cultivoId", event.target.value)}><option value="">Todos</option>{cultivos.map((item) => <option key={item.id} value={item.id}>{item.nombre}{item.variedad ? ` · ${item.variedad}` : ""}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-500">Estado del ciclo<select className={inputClass} value={estadoCiclo} onChange={(event) => changeParam("estadoCiclo", event.target.value)}><option value="">Todos</option><option value="ABIERTO">Abierto</option><option value="CERRADO">Cerrado</option></select></label>
+        <label className="text-xs font-semibold text-slate-500">Con rechazo<select className={inputClass} value={conRechazo} onChange={(event) => changeParam("conRechazo", event.target.value)}><option value="">Todos</option><option value="true">Con rechazo</option><option value="false">Sin rechazo</option></select></label>
+        <label className="text-xs font-semibold text-slate-500">Libras mínimas<input type="number" min="0" className={inputClass} value={lbsMin} onChange={(event) => changeParam("lbsMin", event.target.value)} /></label>
+        <label className="text-xs font-semibold text-slate-500">Libras máximas<input type="number" min="0" className={inputClass} value={lbsMax} onChange={(event) => changeParam("lbsMax", event.target.value)} /></label>
         <label className="flex items-center gap-2 self-end rounded-xl bg-amber-50 px-3 py-3 text-sm font-semibold text-amber-800">
-          <input type="checkbox" checked={soloPendientes} onChange={(event) => { setSoloPendientes(event.target.checked); setPage(1); }} />
+          <input type="checkbox" checked={soloPendientes} onChange={(event) => changeParam("soloPendientes", event.target.checked ? "true" : "")} />
           Solo con saldo pendiente
         </label>
+        <button type="button" onClick={limpiarFiltros} className="self-end rounded-lg px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Limpiar filtros</button>
+      </div>
+      {!!filtrosActivos.length && <div className="flex flex-wrap gap-2">{filtrosActivos.map(([key, value]) => <button key={key} type="button" onClick={() => changeParam(key, "")} className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">{key}: {String(value)} ×</button>)}</div>}
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <article className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-bold uppercase text-slate-500">Boletas</p><p className="mt-1 text-xl font-extrabold">{resumen?.totalBoletas.toLocaleString("es-GT") ?? "—"}</p></article>
+        <article className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-bold uppercase text-slate-500">Libras totales</p><p className="mt-1 text-xl font-extrabold">{libras(resumen?.totalLibras ?? 0)}</p></article>
+        <article className="rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-xs font-bold uppercase text-amber-700">Libras pendientes</p><p className="mt-1 text-xl font-extrabold text-amber-900">{libras(resumen?.totalLibrasPendientes ?? 0)}</p></article>
+        <article className="rounded-xl border border-rose-200 bg-rose-50 p-4"><p className="text-xs font-bold uppercase text-rose-700">Libras rechazo</p><p className="mt-1 text-xl font-extrabold text-rose-900">{libras(resumen?.totalLibrasRechazo ?? 0)}</p></article>
+        {filtroPorDesglose && resumen && resumen.totalLibrasFiltradas !== null && <article className="rounded-xl border border-sky-200 bg-sky-50 p-4"><p className="text-xs font-bold uppercase text-sky-700">Libras filtradas</p><p className="mt-1 text-xl font-extrabold text-sky-900">{libras(resumen.totalLibrasFiltradas)}</p><p className="mt-1 text-xs text-sky-800">Parte de este filtro</p></article>}
       </div>
 
       {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
+      <div className="flex justify-end">
+        <button type="button" onClick={() => void exportar()} disabled={exporting || loading} className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 px-4 py-2 text-sm font-bold text-emerald-800 disabled:opacity-50">{exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />} Exportar CSV</button>
+      </div>
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1050px] text-left text-sm">
             <thead className="bg-slate-50 text-xs font-bold uppercase text-slate-500"><tr>
-              <th className="px-4 py-3">Empacadora</th><th className="px-4 py-3">Folio / Envío</th><th className="px-4 py-3">Fecha envío</th><th className="px-4 py-3">Estado</th>
-              <th className="px-4 py-3 text-right">Libras totales</th><th className="px-4 py-3 text-right">Asignadas</th><th className="px-4 py-3 text-right">Pendientes</th><th className="px-4 py-3 text-right">Desgloses</th><th className="px-4 py-3">Acciones</th>
+              <th className="px-4 py-3">{sortHeader("Empacadora", "empacadora")}</th><th className="px-4 py-3">{sortHeader("Folio / Envío", "numeroBoleta")}</th><th className="px-4 py-3">{sortHeader("Fecha envío", "fechaEnvio")}</th><th className="px-4 py-3">{sortHeader("Estado", "estado")}</th>
+              <th className="px-4 py-3 text-right">{sortHeader("Libras totales", "libras")}</th>{filtroPorDesglose && <th className="px-4 py-3 text-right">Parte de este filtro</th>}<th className="px-4 py-3 text-right">Asignadas</th><th className="px-4 py-3 text-right">Pendientes</th><th className="px-4 py-3 text-right">Desgloses</th><th className="px-4 py-3">Acciones</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
               {boletas.map((boleta) => {
@@ -350,7 +469,7 @@ export function BoletasCosechaTab() {
                   <td className="px-4 py-3"><span className="font-semibold">{boleta.numero_boleta || "Sin folio"}</span><span className="block text-xs text-slate-500">{boleta.numero_envio || boleta.codigo_trazabilidad || "—"}</span></td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{boleta.fecha_envio?.slice(0, 10) ?? "—"}</td>
                   <td className="px-4 py-3"><Badge variant="outline" className={statusClass[boleta.estado] ?? ""}>{boleta.estado}</Badge></td>
-                  <td className="px-4 py-3 text-right">{libras(boleta.libras)}</td><td className="px-4 py-3 text-right">{libras(boleta.librasAsignadas)}</td>
+                  <td className="px-4 py-3 text-right">{libras(boleta.libras)}</td>{filtroPorDesglose && <td className="px-4 py-3 text-right font-semibold text-sky-800">{libras(boleta.librasFiltradas)}<span className="block text-[10px] font-normal">Parte de este filtro</span></td>}<td className="px-4 py-3 text-right">{libras(boleta.librasAsignadas)}</td>
                   <td className={`px-4 py-3 text-right font-bold ${pending > 0 ? "text-amber-700" : "text-slate-600"}`}>{libras(pending)}</td>
                   <td className="px-4 py-3 text-right">{boleta.totalCosechas ?? 0}</td>
                   <td className="whitespace-nowrap px-4 py-3">
@@ -364,9 +483,9 @@ export function BoletasCosechaTab() {
         </div>
         {loading && <div className="flex justify-center p-10"><Loader2 className="animate-spin text-emerald-600" /></div>}
         {!loading && !error && !boletas.length && <p className="p-10 text-center text-sm text-slate-500">No hay boletas que coincidan con los filtros.</p>}
-        <footer className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
           <span>{total} boletas · Página {page} de {totalPages}</span>
-          <div className="flex gap-2"><button disabled={page <= 1} onClick={() => setPage((value) => value - 1)} className="rounded-lg border p-1.5 disabled:opacity-40"><ChevronLeft size={16} /></button><button disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)} className="rounded-lg border p-1.5 disabled:opacity-40"><ChevronRight size={16} /></button></div>
+          <div className="flex items-center gap-2"><select aria-label="Tamaño de página" className="rounded-lg border bg-white px-2 py-1" value={limit} onChange={(event) => changeParam("limit", event.target.value)}>{[10, 20, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}</select><button disabled={page <= 1} onClick={() => changeParam("page", String(page - 1))} className="rounded-lg border p-1.5 disabled:opacity-40"><ChevronLeft size={16} /></button><button disabled={page >= totalPages} onClick={() => changeParam("page", String(page + 1))} className="rounded-lg border p-1.5 disabled:opacity-40"><ChevronRight size={16} /></button></div>
         </footer>
       </div>
 
@@ -404,6 +523,18 @@ export function BoletasCosechaTab() {
           </form>}
         </SheetContent>
       </Sheet>
+      <ConfirmModal
+        isOpen={desglosePorEliminar !== null}
+        onClose={() => setDesglosePorEliminar(null)}
+        onConfirm={async () => {
+          if (desglosePorEliminar) await eliminarDesglose(desglosePorEliminar);
+          setDesglosePorEliminar(null);
+        }}
+        title="Eliminar desglose"
+        message="¿Confirmas eliminar este desglose de cosecha? Esta acción actualiza el saldo de la boleta."
+        confirmText="Eliminar desglose"
+        isDestructive
+      />
 
       <Sheet open={seleccionada !== null} onOpenChange={(open) => {
         if (!open) {
@@ -435,16 +566,17 @@ export function BoletasCosechaTab() {
                 <div className="space-y-2">
                   {desgloseRows.map((item) => {
                     const ciclo = item.cicloLote ?? item.ciclo_lote;
+                    const cicloId = item.cicloLoteId ?? ciclo?.id;
                     const finca = item.fincaNombre ?? ciclo?.lote?.finca?.nombre ?? "Finca";
                     const lote = item.loteCodigo ?? ciclo?.lote?.codigo ?? "Lote";
                     const cultivo = item.cultivoNombre ?? ciclo?.cultivo?.nombre ?? "Cultivo";
                     const variedad = item.cultivoVariedad ?? ciclo?.cultivo?.variedad;
                     return <article key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
                       <div>
-                        <p className="font-medium text-slate-800">{finca} · {lote} · Ciclo {ciclo?.codigo ?? "—"}</p>
+                        <p className="font-medium text-slate-800">{finca} · {lote} · {cicloId ? <Link to={`/cosechas/ciclos/${cicloId}`} className="text-sky-700 hover:underline">Ciclo {ciclo?.codigo ?? "—"} · Ver análisis</Link> : `Ciclo ${ciclo?.codigo ?? "—"}`}</p>
                         <p className="text-xs text-slate-500">{cultivo}{variedad ? ` · ${variedad}` : ""} · {ciclo?.estado ?? "—"} · {item.fecha?.slice(0, 10) ?? "—"} · {libras(item.libras_campo)}</p>
                       </div>
-                      {!estadoNoEditable && <Button type="button" variant="ghost" size="sm" disabled={detailBusy} onClick={() => void eliminarDesglose(item.id)} className="text-rose-700 hover:text-rose-800">Eliminar</Button>}
+                      {!estadoNoEditable && <Button type="button" variant="ghost" size="sm" disabled={detailBusy} onClick={() => setDesglosePorEliminar(item.id)} className="text-rose-700 hover:text-rose-800">Eliminar</Button>}
                     </article>;
                   })}
                   {!desgloseRows.length && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Todavía no hay desgloses.</p>}
