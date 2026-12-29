@@ -1,42 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
-import { Factory, Loader2, Power, PowerOff, RefreshCw, ShieldAlert } from "lucide-react";
+import { Factory, Loader2, Power, PowerOff, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { cosechasService, type EmpacadoraAdmin } from "@/services/cosechasService";
 import { mensajeDeApiError } from "@/services/apiErrorMessage";
+import { EmpacadoraNuevaSheet } from "./EmpacadoraNuevaSheet";
 
 const totalBoletasLabel = (value: number) =>
   `${value.toLocaleString("es-GT")} ${value === 1 ? "boleta" : "boletas"}`;
-
-/**
- * Vista previa del nombre tal como lo guarda el backend: sin espacios
- * sobrantes (se colapsan los internos) y en mayusculas.
- */
-const normalizarNombre = (value: string) => value.trim().replace(/\s+/g, " ").toUpperCase();
 
 export function EmpacadorasTab() {
   const [empacadoras, setEmpacadoras] = useState<EmpacadoraAdmin[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Modal de alta: el nombre es critico y no se puede editar despues.
-  const [modalAltaAbierto, setModalAltaAbierto] = useState(false);
-  const [nombreNueva, setNombreNueva] = useState("");
-  const [nombreConfirmado, setNombreConfirmado] = useState(false);
-  const [creando, setCreando] = useState(false);
-  const [errorAlta, setErrorAlta] = useState<string | null>(null);
+  // Panel lateral (Sheet) de alta.
+  const [sheetAltaAbierto, setSheetAltaAbierto] = useState(false);
 
-  // Modal de confirmacion de Desactivar / Reactivar.
+  // Confirmación de Desactivar / Reactivar (ConfirmModal estándar).
   const [objetivo, setObjetivo] = useState<EmpacadoraAdmin | null>(null);
   const [confirmacionNombre, setConfirmacionNombre] = useState("");
   const [procesando, setProcesando] = useState(false);
@@ -58,41 +42,19 @@ export function EmpacadorasTab() {
     void cargar();
   }, [cargar]);
 
-  const abrirModalAlta = () => {
-    setNombreNueva("");
-    setNombreConfirmado(false);
-    setErrorAlta(null);
-    setModalAltaAbierto(true);
-  };
-
-  const cerrarModalAlta = () => {
-    if (creando) return;
-    setModalAltaAbierto(false);
-    setNombreNueva("");
-    setNombreConfirmado(false);
-    setErrorAlta(null);
-  };
-
-  const nombreNuevaNormalizado = normalizarNombre(nombreNueva);
-  const puedeCrear = !!nombreNuevaNormalizado && nombreConfirmado && !creando;
-
-  const crear = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!puedeCrear) return;
-    setCreando(true);
-    setErrorAlta(null);
+  /**
+   * Crea la planta con el nombre ya normalizado. Propaga el error al formulario
+   * (que lo muestra dentro del Sheet) en lugar de cerrarlo a medias.
+   */
+  const crear = async (nombre: string) => {
     try {
-      const creada = await cosechasService.crearEmpacadora(nombreNuevaNormalizado);
+      const creada = await cosechasService.crearEmpacadora(nombre);
       setEmpacadoras((actuales) =>
         [...actuales, creada].sort((a, b) => a.nombre.localeCompare(b.nombre)),
       );
-      setModalAltaAbierto(false);
-      setNombreNueva("");
-      setNombreConfirmado(false);
+      setSheetAltaAbierto(false);
     } catch (createError) {
-      setErrorAlta(mensajeDeApiError(createError, null, "No se pudo crear la empacadora."));
-    } finally {
-      setCreando(false);
+      throw new Error(mensajeDeApiError(createError, null, "No se pudo crear la empacadora."));
     }
   };
 
@@ -111,12 +73,15 @@ export function EmpacadorasTab() {
 
   const desactivando = !!objetivo && objetivo.activo;
   // Desactivar exige teclear el nombre exacto; reactivar solo confirma.
-  const puedeConfirmar =
-    !!objetivo && !procesando && (!desactivando || confirmacionNombre === objetivo.nombre);
+  const nombreCoincide = !!objetivo && confirmacionNombre === objetivo.nombre;
+  const puedeConfirmar = !desactivando || nombreCoincide;
 
-  const confirmarCambioDeEstado = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!objetivo || !puedeConfirmar) return;
+  /**
+   * Ejecuta el PATCH de estado. Si falla, relanza para que `ConfirmModal`
+   * permanezca abierto y nosotros mostremos el error.
+   */
+  const confirmarCambioDeEstado = async () => {
+    if (!objetivo) return;
     setProcesando(true);
     setErrorConfirmacion(null);
     try {
@@ -138,10 +103,13 @@ export function EmpacadorasTab() {
             : "No se pudo reactivar la empacadora.",
         ),
       );
+      throw toggleError;
     } finally {
       setProcesando(false);
     }
   };
+
+  const boletasAsociadas = objetivo ? objetivo.totalBoletas ?? 0 : 0;
 
   return (
     <section className="space-y-4">
@@ -169,7 +137,7 @@ export function EmpacadorasTab() {
           <Button
             type="button"
             size="sm"
-            onClick={abrirModalAlta}
+            onClick={() => setSheetAltaAbierto(true)}
             className="bg-emerald-600 font-semibold text-white shadow-sm hover:bg-emerald-700"
           >
             + Nueva planta
@@ -264,137 +232,43 @@ export function EmpacadorasTab() {
         )}
       </div>
 
-      {/* Modal de alta: el nombre queda bloqueado una vez creada la planta. */}
-      <Dialog
-        open={modalAltaAbierto}
-        onOpenChange={(open) => {
-          if (!open) cerrarModalAlta();
-        }}
-      >
-        <DialogContent className="bg-white sm:max-w-md">
-          <form onSubmit={crear} className="grid gap-4">
-            <DialogHeader>
-              <DialogTitle className="text-lg font-bold text-slate-800">
-                Nueva planta empacadora
-              </DialogTitle>
-              <DialogDescription className="text-sm text-slate-500">
-                Registra la planta tal como debe aparecer en las boletas de recepción.
-              </DialogDescription>
-            </DialogHeader>
+      {/* Panel lateral de alta (mismo estándar que ProveedorSheet). */}
+      <EmpacadoraNuevaSheet
+        open={sheetAltaAbierto}
+        onOpenChange={setSheetAltaAbierto}
+        onCreate={crear}
+      />
 
-            <div className="space-y-1.5">
-              <Label
-                htmlFor="empacadora-nueva"
-                className="text-xs font-bold uppercase tracking-wider text-slate-500"
-              >
-                Nombre de la planta / empacadora
-              </Label>
-              <Input
-                id="empacadora-nueva"
-                autoFocus
-                className="h-10 border-slate-300 bg-white"
-                placeholder="Ej. PLANTA CENTRAL"
-                value={nombreNueva}
-                disabled={creando}
-                onChange={(event) => setNombreNueva(event.target.value)}
-              />
-              <p className="text-xs text-slate-500">
-                Se guardará como:{" "}
-                <span className="font-semibold text-slate-700">
-                  {nombreNuevaNormalizado || "—"}
-                </span>
+      {/* Confirmación estándar (ConfirmModal) para Desactivar / Reactivar. */}
+      <ConfirmModal
+        isOpen={!!objetivo}
+        onClose={cerrarConfirmacion}
+        onConfirm={confirmarCambioDeEstado}
+        title={desactivando ? "¿Desactivar empacadora?" : "¿Reactivar empacadora?"}
+        message={
+          desactivando
+            ? "Dejará de aparecer como opción para nuevas boletas. Las boletas históricas conservarán su referencia."
+            : "Volverá a estar disponible como opción para nuevas boletas."
+        }
+        confirmText={desactivando ? "Desactivar" : "Reactivar"}
+        isDestructive={desactivando}
+        tone={desactivando ? "destructive" : "success"}
+        icon={desactivando ? <PowerOff size={28} /> : <Power size={28} />}
+        confirmDisabled={!puedeConfirmar}
+        isLoading={procesando}
+      >
+        {objetivo && (
+          <>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-left">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Empacadora
               </p>
+              <p className="mt-0.5 text-sm font-semibold text-slate-800">{objetivo.nombre}</p>
+              <p className="mt-1 text-xs text-slate-600">Boletas asociadas: {boletasAsociadas}</p>
             </div>
 
-            <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
-              <ShieldAlert size={16} className="mt-0.5 shrink-0 text-amber-600" />
-              <span>
-                <strong className="font-bold">
-                  El nombre es crítico y no podrá editarse después de crearlo.
-                </strong>{" "}
-                Verifica la escritura antes de confirmar: las boletas quedarán ligadas a este
-                nombre.
-              </span>
-            </p>
-
-            <label className="flex cursor-pointer items-start gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 cursor-pointer rounded border-slate-300 accent-emerald-600"
-                checked={nombreConfirmado}
-                disabled={creando || !nombreNuevaNormalizado}
-                onChange={(event) => setNombreConfirmado(event.target.checked)}
-              />
-              <span>Confirmo que el nombre es correcto y no podrá modificarse</span>
-            </label>
-
-            {errorAlta && (
-              <p
-                role="alert"
-                className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
-              >
-                {errorAlta}
-              </p>
-            )}
-
-            <DialogFooter className="-mx-4 -mb-4 rounded-b-xl">
-              <Button type="button" variant="outline" disabled={creando} onClick={cerrarModalAlta}>
-                Cancelar
-              </Button>
-              <Button
-                type="submit"
-                disabled={!puedeCrear}
-                className="bg-emerald-600 font-semibold text-white hover:bg-emerald-700"
-              >
-                {creando && <Loader2 size={14} className="animate-spin" />}
-                Crear planta
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Modal de confirmación de Desactivar / Reactivar. */}
-      <Dialog
-        open={!!objetivo}
-        onOpenChange={(open) => {
-          if (!open) cerrarConfirmacion();
-        }}
-      >
-        <DialogContent className="bg-white sm:max-w-md">
-          <form onSubmit={confirmarCambioDeEstado} className="grid gap-4">
-            <DialogHeader>
-              <div
-                className={`flex size-11 items-center justify-center rounded-full ${
-                  desactivando ? "bg-rose-100 text-rose-600" : "bg-emerald-100 text-emerald-600"
-                }`}
-              >
-                {desactivando ? <PowerOff size={22} /> : <Power size={22} />}
-              </div>
-              <DialogTitle className="text-lg font-bold text-slate-800">
-                {desactivando ? "Desactivar empacadora" : "Reactivar empacadora"}
-              </DialogTitle>
-              <DialogDescription className="text-sm leading-relaxed text-slate-500">
-                {desactivando
-                  ? "Dejará de aparecer como opción para nuevas boletas. Las boletas históricas conservarán su referencia y no se verán afectadas."
-                  : "Volverá a estar disponible como opción para nuevas boletas."}
-              </DialogDescription>
-            </DialogHeader>
-
-            {objetivo && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Empacadora
-                </p>
-                <p className="mt-0.5 text-sm font-semibold text-slate-800">{objetivo.nombre}</p>
-                <p className="mt-1 text-xs text-slate-600">
-                  Boletas asociadas: {totalBoletasLabel(objetivo.totalBoletas ?? 0)}
-                </p>
-              </div>
-            )}
-
-            {desactivando && objetivo && (
-              <div className="space-y-1.5">
+            {desactivando && (
+              <div className="space-y-1.5 text-left">
                 <Label
                   htmlFor="empacadora-confirmar-nombre"
                   className="text-xs font-bold uppercase tracking-wider text-slate-500"
@@ -415,41 +289,15 @@ export function EmpacadorasTab() {
                 </p>
               </div>
             )}
+          </>
+        )}
 
-            {errorConfirmacion && (
-              <p
-                role="alert"
-                className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
-              >
-                {errorConfirmacion}
-              </p>
-            )}
-
-            <DialogFooter className="-mx-4 -mb-4 rounded-b-xl">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={procesando}
-                onClick={cerrarConfirmacion}
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="submit"
-                disabled={!puedeConfirmar}
-                className={
-                  desactivando
-                    ? "bg-rose-600 font-semibold text-white hover:bg-rose-700"
-                    : "bg-emerald-600 font-semibold text-white hover:bg-emerald-700"
-                }
-              >
-                {procesando && <Loader2 size={14} className="animate-spin" />}
-                {desactivando ? "Confirmar desactivación" : "Confirmar reactivación"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+        {errorConfirmacion && (
+          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-left text-sm text-rose-700">
+            {errorConfirmacion}
+          </p>
+        )}
+      </ConfirmModal>
     </section>
   );
 }
