@@ -426,11 +426,7 @@ export function BoletasCosechaTab() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-xl font-bold text-slate-800">Boletas de recepción</h2>
-          <p className="text-sm text-slate-500">Las boletas son el pilar de entrega; los desgloses se asignan por ciclo.</p>
-        </div>
+      <div className="flex justify-end">
         <button onClick={() => abrirFormulario()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700">
           <Plus size={17} /> Nueva boleta
         </button>

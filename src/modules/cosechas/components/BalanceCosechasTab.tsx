@@ -178,12 +178,11 @@ export function BalanceCosechasTab() {
   };
 
   return <section className="space-y-5">
-    <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-      <div><h2 className="text-xl font-bold text-slate-800">Balance de Cosechas</h2><p className="text-sm text-slate-500">Proyección y cosecha real por ciclo y semana productiva.</p></div>
+    <div className="flex justify-end">
       <button type="button" onClick={() => void exportar()} disabled={exporting || loading} className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">
         {exporting ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />} Exportar CSV
       </button>
-    </header>
+    </div>
 
     <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
       <label className="text-xs font-semibold text-slate-500">Buscar finca, lote, ciclo o cultivo<input className={inputClass} value={searchParams.get("q") ?? ""} onChange={(event) => changeParam("q", event.target.value)} placeholder="Buscar..." /></label>

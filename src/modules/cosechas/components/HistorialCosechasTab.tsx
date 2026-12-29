@@ -211,12 +211,11 @@ export function HistorialCosechasTab() {
   </button>;
 
   return <section className="space-y-5">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="text-xl font-bold text-slate-800">Historial de cosechas</h2><p className="text-sm text-slate-500">Desgloses vinculados a su boleta, ciclo, lote y cultivo.</p></div>
+    <div className="flex justify-end">
       <button type="button" onClick={() => void exportar()} disabled={exporting || loading} className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 px-4 py-2 text-sm font-bold text-emerald-800 disabled:opacity-50">
         {exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />} Exportar CSV
       </button>
-    </header>
+    </div>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <StatCard label="Registros" value={data?.resumen.totalRegistros ?? 0} description="Cortes filtrados" variant="blue" />
       <StatCard label="Libras campo" value={`${numeric(data?.resumen.totalLibrasCampo)} lb`} description="Total global filtrado" variant="green" />

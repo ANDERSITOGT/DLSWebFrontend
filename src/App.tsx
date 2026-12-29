@@ -16,9 +16,11 @@ import { AsignacionLotesPage } from "./modules/configuracion/AsignacionLotesPage
 import ProveedoresPage from "./pages/proveedores/ProveedoresPage";
 import FincasPage from "./pages/fincas/FincasPage";
 import { EdicionCriticaPage } from './modules/configuracion/EdicionCriticaPage';
-import { CosechasPage } from "./modules/cosechas/CosechasPage";
 import { CicloAnalisisPage } from "./modules/cosechas/CicloAnalisisPage";
 import { CatalogosCosechaPage } from "./modules/cosechas/CatalogosCosechaPage";
+import { BalanceCosechasPage } from "./modules/cosechas/BalanceCosechasPage";
+import { BoletasCosechaPage } from "./modules/cosechas/BoletasCosechaPage";
+import { HistorialCosechasPage } from "./modules/cosechas/HistorialCosechasPage";
 
 
 // Importar los Providers
@@ -75,9 +77,9 @@ function AppContent() {
                 <Route path="/bodega/configuracion/edicion-critica" element={<RequireModule modulo="BODEGA"><EdicionCriticaPage /></RequireModule>} />
                 <Route path="/cosechas" element={<Navigate to="/" replace />} />
                 <Route path="/cosechas/fincas" element={<RequireModule modulo="COSECHAS"><FincasPage /></RequireModule>} />
-                <Route path="/cosechas/registro" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
-                <Route path="/cosechas/boletas" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
-                <Route path="/cosechas/balance" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
+                <Route path="/cosechas/registro" element={<RequireModule modulo="COSECHAS"><HistorialCosechasPage /></RequireModule>} />
+                <Route path="/cosechas/boletas" element={<RequireModule modulo="COSECHAS"><BoletasCosechaPage /></RequireModule>} />
+                <Route path="/cosechas/balance" element={<RequireModule modulo="COSECHAS"><BalanceCosechasPage /></RequireModule>} />
                 <Route path="/cosechas/ciclos/:cicloLoteId" element={<RequireModule modulo="COSECHAS"><CicloAnalisisPage /></RequireModule>} />
                 <Route path="/cosechas/catalogos" element={<RequireModule modulo="COSECHAS"><Navigate to="/cosechas/catalogos/empacadoras" replace /></RequireModule>} />
                 <Route path="/cosechas/catalogos/empacadoras" element={<RequireModule modulo="COSECHAS"><CatalogosCosechaPage /></RequireModule>} />

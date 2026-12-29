@@ -25,7 +25,9 @@ const breadcrumbLabels: Record<string, string> = {
   "edicion-critica": "Edición crítica",
   cosechas: "Cosechas",
   fincas: "Fincas",
-  registro: "Registro de cosechas",
+  balance: "Balance",
+  boletas: "Boletas",
+  registro: "Historial",
 };
 
 function getBreadcrumbLabel(segment: string) {

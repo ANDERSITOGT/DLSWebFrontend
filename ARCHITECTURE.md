@@ -64,7 +64,7 @@ DLSWebFrontend/
     â”‚   â”‚   â””â”€â”€ BodegaDashboard.tsx
     â”‚   â”œâ”€â”€ configuracion/       # ConfiguracionPage, AsignacionLotesPage,
     â”‚   â”‚                        # EdicionCriticaPage
-    â”‚   â”œâ”€â”€ cosechas/            # CosechasDashboard y CosechasPage
+    â”‚   â”œâ”€â”€ cosechas/            # Balance, Boletas, Historial y Catálogos
     â”‚   â”‚   â””â”€â”€ components/
     â”‚   â”‚       â””â”€â”€ RegistroCosechaModal.tsx
     â”‚   â”œâ”€â”€ inicio/              # InicioPage (home unificado)
@@ -135,7 +135,9 @@ layouts que selecciona el enrutador actual.
 | `/bodega/proveedores` | `ProveedoresPage` | GestiÃ³n de proveedores |
 | `/cosechas` | `CosechasDashboard` | Acceso a las funciones de Cosechas |
 | `/cosechas/fincas` | `FincasPage` | GestiÃ³n de fincas |
-| `/cosechas/registro` | `CosechasPage` | Registro y consulta de cosechas |
+| `/cosechas/balance` | `BalanceCosechasPage` | Proyección semanal contra cosecha real |
+| `/cosechas/boletas` | `BoletasCosechaPage` | Registro y consulta de boletas de recepción |
+| `/cosechas/registro` | `HistorialCosechasPage` | Historial de cortes y entregas |
 
 El home (`/`) lo resuelve `InicioPage` â†’ `Dashboard` para **todos los roles**.
 Cada rol consume `GET /api/dashboard?modulo=BODEGA|COSECHAS` y el backend recorta
