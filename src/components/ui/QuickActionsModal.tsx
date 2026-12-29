@@ -7,9 +7,14 @@ import {
   Sprout,
   ClipboardList,
   RotateCcw,
-  PackageSearch
+  PackageSearch,
+  ScanLine,
+  Scale,
+  MapPin,
+  Factory,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import { useModulo } from "../../context/ModuleContext";
 import { canCreateIngreso, canCreateSolicitud } from "../../config/permissions";
 import {
   Dialog,
@@ -61,9 +66,11 @@ export function QuickActionsModal({
   onCreateProductClick: () => void;
   onInfoProductoClick: () => void;
 }) {
-  const navigate = useNavigate();
+    const navigate = useNavigate();
   const { user } = useAuth();
+  const { modulo } = useModulo();
   const rol = user?.rol;
+  const esCosechas = modulo === "COSECHAS";
 
   const handleNav = (path: string) => {
     navigate(path);
@@ -88,8 +95,63 @@ export function QuickActionsModal({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[70vh] space-y-6 overflow-y-auto">
+                <div className="max-h-[70vh] space-y-6 overflow-y-auto">
 
+          {/* ===== MÓDULO COSECHAS ===== */}
+          {esCosechas && (
+            <>
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Boletas y Cosechas</p>
+                <ActionItem
+                  icon={<ScanLine size={20} />}
+                  title="Nueva Boleta"
+                  desc="Registrar una boleta de recepción"
+                  color="text-emerald-600 bg-emerald-50"
+                  onClick={() => handleNav("/cosechas/boletas?accion=nueva")}
+                />
+                <ActionItem
+                  icon={<ClipboardList size={20} />}
+                  title="Boletas pendientes"
+                  desc="Boletas con saldo por desglosar"
+                  color="text-amber-600 bg-amber-50"
+                  onClick={() => handleNav("/cosechas/boletas?soloPendientes=true")}
+                />
+                <ActionItem
+                  icon={<Scale size={20} />}
+                  title="Ver Balance"
+                  desc="Proyección vs. cosecha real por ciclo"
+                  color="text-sky-600 bg-sky-50"
+                  onClick={() => handleNav("/cosechas/balance")}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Campo y Proyección</p>
+                <ActionItem
+                  icon={<MapPin size={20} />}
+                  title="Fincas y Lotes"
+                  desc="Administrar fincas y lotes"
+                  color="text-green-600 bg-green-50"
+                  onClick={() => handleNav("/cosechas/fincas")}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">Gestión</p>
+                <ActionItem
+                  icon={<Factory size={20} />}
+                  title="Empacadoras"
+                  desc="Administrar el catálogo de empacadoras"
+                  color="text-violet-600 bg-violet-50"
+                  onClick={() => handleNav("/cosechas/catalogos/empacadoras")}
+                />
+              </div>
+            </>
+          )}
+
+          {/* ===== MÓDULO BODEGA (comportamiento original) ===== */}
+          {!esCosechas && (
+            <>
           {/* === MOVIMIENTOS === */}
           {showMovimientos && (
             <div className="space-y-2">
@@ -172,7 +234,7 @@ export function QuickActionsModal({
                 </>
               )}
 
-              {/* SOLO ADMIN: Gestion Unificada Fincas/Lotes */}
+                            {/* SOLO ADMIN: Gestion Unificada Fincas/Lotes */}
               {isAdmin && (
                 <ActionItem
                     icon={<Sprout size={20} />}
@@ -183,6 +245,8 @@ export function QuickActionsModal({
                 />
               )}
             </div>
+          )}
+            </>
           )}
 
         </div>

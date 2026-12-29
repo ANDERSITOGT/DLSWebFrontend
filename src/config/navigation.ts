@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeftRight,
   Boxes,
+  Database,
   FileText,
   Home,
   Settings,
@@ -70,10 +71,16 @@ export const cosechasNavigation: NavigationItem[] = [
     icon: FileText,
     description: "Gestiona boletas de recepción y desgloses.",
   },
-  {
+    {
     label: "Historial",
     to: "/cosechas/registro",
     icon: Sprout,
     description: "Consulta las cosechas registradas por ciclo.",
+  },
+  {
+    label: "Catálogos",
+    to: "/cosechas/catalogos/empacadoras",
+    icon: Database,
+    description: "Administra empacadoras, cultivos y trabajadores.",
   },
 ];

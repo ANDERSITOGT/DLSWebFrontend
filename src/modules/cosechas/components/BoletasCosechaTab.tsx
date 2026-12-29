@@ -84,6 +84,8 @@ export function BoletasCosechaTab() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailBusy, setDetailBusy] = useState(false);
   const [desglosePorEliminar, setDesglosePorEliminar] = useState<string | null>(null);
+  // Empacadora desactivada, usada por una boleta antigua: se mantiene visible al editar.
+  const [empacadoraInactiva, setEmpacadoraInactiva] = useState<{ id: string; nombre: string } | null>(null);
 
   const page = Number(searchParams.get("page") || 1);
   const limit = Number(searchParams.get("limit") || 20);
@@ -147,7 +149,8 @@ export function BoletasCosechaTab() {
     }
   }, [filtros]);
 
-  useEffect(() => { void cargar(); }, [cargar]);
+    useEffect(() => { void cargar(); }, [cargar]);
+
   useEffect(() => {
     Promise.all([
       cosechasService.getEmpacadoras(),
@@ -159,6 +162,7 @@ export function BoletasCosechaTab() {
       setCultivos(loadedCultivos);
     }).catch((loadError: unknown) => setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los catálogos.")));
   }, []);
+
   useEffect(() => {
     let active = true;
     setFiltroLotes([]);
@@ -197,8 +201,16 @@ export function BoletasCosechaTab() {
     label: item.cicloCodigo ?? item.codigo,
     description: `Estado: ${item.cicloEstado ?? item.estado}${item.cultivo?.nombre ? ` · ${item.cultivo.nombre}` : ""}`,
   }));
-  const abrirFormulario = (boleta?: BoletaCosecha) => {
+    const abrirFormulario = (boleta?: BoletaCosecha) => {
     setError(null);
+    setEmpacadoraInactiva(null);
+    if (boleta) {
+      const actualId = boleta.empacadoraId ?? boleta.empacadoraid ?? "";
+      const nombre = boleta.empacadoraNombre ?? boleta.empacadora?.nombre ?? "";
+      if (actualId && !empacadoras.some((item) => item.id === actualId)) {
+        setEmpacadoraInactiva({ id: actualId, nombre: nombre || "Empacadora inactiva" });
+      }
+    }
     setEditando(boleta ?? null);
     setForm(boleta ? {
       empacadoraId: boleta.empacadoraId ?? boleta.empacadoraid ?? "",
@@ -211,8 +223,23 @@ export function BoletasCosechaTab() {
       codigoTrazabilidad: boleta.codigo_trazabilidad ?? "",
       observaciones: boleta.observaciones ?? "",
     } : emptyForm());
-    setModal(boleta ? "editar" : "crear");
+        setModal(boleta ? "editar" : "crear");
   };
+
+  /**
+   * Soporte para enlaces externos (p. ej. Acciones rápidas): `?accion=nueva`
+   * abre el Sheet de Nueva boleta. El parámetro se limpia con `replace: true`
+   * para que no vuelva a abrir el Sheet al recargar la página.
+   */
+  useEffect(() => {
+    if (searchParams.get("accion") !== "nueva") return;
+    abrirFormulario();
+    const next = new URLSearchParams(searchParams);
+    next.delete("accion");
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
 
   const guardarBoleta = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -423,6 +450,14 @@ export function BoletasCosechaTab() {
           <select className={inputClass} value={empacadoraId} onChange={(event) => changeParam("empacadoraId", event.target.value)}>
             <option value="">Todas</option>{empacadoras.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
           </select>
+          {!empacadoras.length && (
+            <Link
+              to="/cosechas/catalogos/empacadoras"
+              className="mt-1 block text-[11px] font-semibold text-emerald-700 hover:underline"
+            >
+              No hay empacadoras activas: adminístralas en Catálogos
+            </Link>
+          )}
         </label>
         <label className="text-xs font-semibold text-slate-500">Fecha envío desde<input type="date" className={inputClass} value={fechaInicio} onChange={(event) => changeParam("fechaInicio", event.target.value)} /></label>
         <label className="text-xs font-semibold text-slate-500">Fecha envío hasta<input type="date" className={inputClass} value={fechaFin} onChange={(event) => changeParam("fechaFin", event.target.value)} /></label>
@@ -504,8 +539,20 @@ export function BoletasCosechaTab() {
               <div className="space-y-1.5">
                 <Label htmlFor="boleta-empacadora">Empacadora <span className="text-rose-500">*</span></Label>
                 <select id="boleta-empacadora" required className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/20" value={form.empacadoraId} onChange={(event) => setForm({ ...form, empacadoraId: event.target.value })}>
-                  <option value="">Selecciona empacadora</option>{empacadoras.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
+                  <option value="">Selecciona empacadora</option>
+                  {empacadoraInactiva && (
+                    <option value={empacadoraInactiva.id}>{empacadoraInactiva.nombre} (inactiva)</option>
+                  )}
+                  {empacadoras.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
                 </select>
+                {!empacadoras.length && (
+                  <Link
+                    to="/cosechas/catalogos/empacadoras"
+                    className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                  >
+                    Administrar empacadoras en Catálogos
+                  </Link>
+                )}
               </div>
               <div className="space-y-1.5"><Label htmlFor="boleta-fecha">Fecha de envío <span className="text-rose-500">*</span></Label><Input id="boleta-fecha" required type="date" className="h-9 border-slate-300 bg-white" value={form.fechaEnvio} onChange={(event) => setForm({ ...form, fechaEnvio: event.target.value })} /></div>
               <div className="space-y-1.5"><Label htmlFor="boleta-numero">Número de boleta</Label><Input id="boleta-numero" className="h-9 border-slate-300 bg-white" value={form.numeroBoleta} onChange={(event) => setForm({ ...form, numeroBoleta: event.target.value })} /></div>

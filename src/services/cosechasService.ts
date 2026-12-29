@@ -124,6 +124,20 @@ export type CatalogoOption = {
   finca?: { id?: string; nombre: string } | null;
 };
 
+/** Empacadora tal como la devuelve `GET /api/cosechas/empacadoras?incluirInactivas=true`. */
+export type EmpacadoraAdmin = {
+  id: string;
+  nombre: string;
+  activo: boolean;
+  createdat: string;
+  totalBoletas?: number;
+};
+
+export type EmpacadoraActualizarPayload = {
+  nombre?: string;
+  activo?: boolean;
+};
+
 export type BalanceSortBy =
   | "fechaSiembra" | "fechaEstimadaCosecha" | "finca" | "lote" | "ciclo"
   | "lbTotalEstimado" | "lbCosechado" | "diferencia" | "lbsMetroLineal";
@@ -345,9 +359,39 @@ export const cosechasService = {
     return readJson(await apiFetch("/api/lotes/catalogo"));
   },
 
-  async getEmpacadoras(): Promise<CatalogoOption[]> {
+    async getEmpacadoras(): Promise<CatalogoOption[]> {
     return readJson(await apiFetch("/api/cosechas/empacadoras"));
   },
+
+  /** Catálogo completo (activas e inactivas) con el total de boletas por empacadora. */
+  async getEmpacadorasAdmin(): Promise<EmpacadoraAdmin[]> {
+    return readJson(await apiFetch("/api/cosechas/empacadoras?incluirInactivas=true"));
+  },
+
+  async crearEmpacadora(nombre: string): Promise<EmpacadoraAdmin> {
+    const data = await readJson<{ ok: boolean; empacadora: EmpacadoraAdmin }>(
+      await apiFetch("/api/cosechas/empacadoras", {
+        method: "POST",
+        body: JSON.stringify({ nombre }),
+      }),
+    );
+    return data.empacadora;
+  },
+
+  async actualizarEmpacadora(
+    id: string,
+    payload: EmpacadoraActualizarPayload,
+  ): Promise<EmpacadoraAdmin> {
+    const data = await readJson<{ ok: boolean; empacadora: EmpacadoraAdmin }>(
+      await apiFetch(`/api/cosechas/empacadoras/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    );
+    return data.empacadora;
+  },
+
+
 
   async getCultivos(): Promise<Cultivo[]> {
     return readJson(await apiFetch("/api/cosechas/cultivos"));

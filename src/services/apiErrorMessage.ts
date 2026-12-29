@@ -17,6 +17,11 @@ const MENSAJES_NEGOCIO: Record<string, string> = {
   CICLO_ABIERTO_EXISTENTE:
     "El lote ya tiene un ciclo abierto. Cierra ese ciclo antes de abrir otro.",
   CICLO_YA_CERRADO: "Este ciclo ya está cerrado.",
+  NOMBRE_REQUERIDO: "Escribe un nombre para continuar.",
+  EMPACADORA_DUPLICADA:
+    "Ya existe una empacadora con ese nombre. Usa un nombre distinto.",
+  EMPACADORA_NO_ENCONTRADA:
+    "No se encontró la empacadora. Actualiza la lista e inténtalo de nuevo.",
   BOLETA_DUPLICADA:
     "Ya existe una boleta activa con ese número para esta empacadora. Revisa el folio antes de guardar.",
   BOLETA_SALDO_EXCEDIDO:

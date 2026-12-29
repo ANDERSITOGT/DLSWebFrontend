@@ -18,6 +18,7 @@ import FincasPage from "./pages/fincas/FincasPage";
 import { EdicionCriticaPage } from './modules/configuracion/EdicionCriticaPage';
 import { CosechasPage } from "./modules/cosechas/CosechasPage";
 import { CicloAnalisisPage } from "./modules/cosechas/CicloAnalisisPage";
+import { CatalogosCosechaPage } from "./modules/cosechas/CatalogosCosechaPage";
 
 
 // Importar los Providers
@@ -78,6 +79,8 @@ function AppContent() {
                 <Route path="/cosechas/boletas" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
                 <Route path="/cosechas/balance" element={<RequireModule modulo="COSECHAS"><CosechasPage /></RequireModule>} />
                 <Route path="/cosechas/ciclos/:cicloLoteId" element={<RequireModule modulo="COSECHAS"><CicloAnalisisPage /></RequireModule>} />
+                <Route path="/cosechas/catalogos" element={<RequireModule modulo="COSECHAS"><Navigate to="/cosechas/catalogos/empacadoras" replace /></RequireModule>} />
+                <Route path="/cosechas/catalogos/empacadoras" element={<RequireModule modulo="COSECHAS"><CatalogosCosechaPage /></RequireModule>} />
                 
               </Routes>
             </MainLayout>
