@@ -3,7 +3,7 @@
 Backend de inventarios agrícola (Node + Express + TypeScript + Prisma/PostgreSQL). Solo API, sin frontend.
 
 - **Base URL:** `http://localhost:3001` (o `PORT` en producción). Prefijo `/api`.
-- **Formato:** JSON (`Content-Type: application/json`). CORS abierto (`*`).
+- **Formato:** JSON (`Content-Type: application/json`). CORS **abierto (`*`)** por defecto; si se define la variable de entorno `CORS_ORIGIN` (lista de orígenes separada por comas), solo se permiten esos orígenes.
 - **Auth:** `POST /api/auth/login` devuelve un JWT (expira en **150 días**). Enviarlo en `Authorization: Bearer <token>`.
 - **Roles:** `ADMIN`, `BODEGUERO`, `SOLICITANTE`, `VISOR`, `COSECHA`.
 - **Errores:** `{ "message": "..." }` con 400/401/403/404/500.
@@ -356,7 +356,7 @@ Notas del POST:
 
 | Método | Ruta | Auth / Rol | Body | Descripción | Respuesta |
 |---|---|---|---|---|---|
-| POST | `/escanear` | 🔒 ADMIN/BODEGUERO | `multipart/form-data` (ver §4.1) | OCR de factura (tesseract.js `spa+eng`). | `200 { ok, escaneo }` |
+| POST | `/escanear` | 🔒 ADMIN/BODEGUERO | `multipart/form-data` (ver §4.1) | OCR de factura (OpenAI Vision `gpt-4o-mini` como motor principal, con respaldo automático a tesseract.js `spa+eng`). | `200 { ok, escaneo }` |
 | POST | `/ingreso` | 🔒 **ADMIN / BODEGUERO** | ver §4.2 | Ingreso de mercadería (recalcula `producto.precioref` por **CPP**). | `201 { ok, documento, message }` |
 | POST | `/ajuste` | 🔒 ADMIN/BODEGUERO | `{ productoId, cantidad, tipo?, bodegaId?, loteId?, cicloLoteId?, notas? }` | Ajuste **bidireccional**: `SALIDA`/`FALTANTE` resta (cantidad negativa) y `ENTRADA`/`SOBRANTE` suma. Congela `precioref`/`costounit` del producto. | `{ ok, documento }` |
 | POST | `/devolucion-proveedor` | 🔒 ADMIN/BODEGUERO | `{ proveedorId, bodegaId, items: [{ productoId, cantidad, notas? }], notas }` | Devolución a proveedor (congela `precioref`/`costounit`). | `{ ok, documento }` |
@@ -448,10 +448,12 @@ cppNuevo = ((stockPrevio * cppActual) + (cantidadEntrada * costounit))
 
 **Implementado** en `src/modules/movimientos/`:
 - `movimientos.ts` → ruta, subida con `multer` (`memoryStorage()`, 10 MB) y guard de rol.
-- `ocrService.ts` → extracción con `tesseract.js` (`spa+eng`), parser GT/FEL y match contra BD.
+- `ocrService.ts` → extracción con **OpenAI Vision** (motor principal) y `tesseract.js` (respaldo), parser GT/FEL y match contra BD.
 
-**Motor OCR:** `tesseract.js` v7 con idiomas `spa+eng`, ejecutado en memoria (no se escribe nada a disco).
-La primera petición descarga y compila el modelo de idioma (~1–3 s); las siguientes reutilizan la caché local.
+**Motor OCR (estrategia en `escanearFactura`):**
+1. **OpenAI Vision (`gpt-4o-mini`) como motor principal** si `OPENAI_API_KEY` está configurada. Modelo configurable vía `OPENAI_MODEL` (default `gpt-4o-mini`); timeout 45 s; usa `response_format: json_schema` (`strict: true`). Opcionalmente reescala la imagen a 1280 px si `sharp` está instalado.
+2. Si la clave falta o la llamada falla (red/HTTP/JSON/timeout), **cae automáticamente a `tesseract.js`** (`spa+eng`, pool persistente de 2 workers, timeout 30 s) sin romper el endpoint.
+En ambos caminos el resultado se cruza contra PostgreSQL con las mismas funciones (`resolverProveedor`, `mapearItem`), por lo que el DTO devuelto es idéntico. El campo `motor` indica cuál respondió: `"openai-vision"` o `"tesseract.js"`.
 
 **Request** — `multipart/form-data` 🔒 ADMIN/BODEGUERO
 
@@ -461,8 +463,8 @@ La primera petición descarga y compila el modelo de idioma (~1–3 s); las sigu
 | `documento` | file | no | **Alias legacy** de `archivo` (compatibilidad temporal). Si llegan ambos, se usa `archivo`. |
 | `proveedorId` | string (uuid) | no | Si se envía, el OCR se contrasta contra los datos del proveedor. |
 
-> ⚠️ **PDF no soportado.** El contrato anterior listaba `application/pdf`; tesseract.js solo procesa
-> mapas de bits. Los PDF se rechazan con `400 ARCHIVO_INVALIDO`. Si se necesita PDF, hay que
+> ⚠️ **PDF no soportado.** El contrato anterior listaba `application/pdf`; tanto OpenAI Vision como
+> tesseract.js solo procesan mapas de bits. Los PDF se rechazan con `400 ARCHIVO_INVALIDO`. Si se necesita PDF, hay que
 > rasterizarlo en el cliente (canvas) o agregar `pdf2pic`/`pdftoppm` en el servidor.
 
 **Respuesta — `200`**
@@ -472,7 +474,7 @@ La primera petición descarga y compila el modelo de idioma (~1–3 s); las sigu
   ok: true,
   escaneo: {
     confianza: number,          // 0..1 — confianza global del OCR
-    motor: string,              // p.ej. "tesseract", "google-vision", "mock"
+    motor: string,              // "openai-vision" (principal) | "tesseract.js" (respaldo)
     textoCrudo: string,         // texto completo detectado (para fallback manual)
 
     comprobante: {
@@ -733,35 +735,119 @@ Los ciclos exponen además `dias_atraso`, `lbs_mz_estimado`, `fecha_estimada_cos
 
 ## Boletas de cosecha – `/api/boletas-cosecha` 🔒
 
-> Todas las rutas usan `authenticateToken` + `soloCosechas`: solo `ADMIN` y `COSECHA` (403 en otro rol). Una boleta es el pilar de entrega y puede existir sin desgloses. `numeroBoleta` se guarda como `UPPER(TRIM(valor))`, o `null` si queda vacío; un número activo repetido en la misma empacadora devuelve **409** `BOLETA_DUPLICADA`.
+Todas las rutas requieren `authenticateToken` + `soloCosechas` (`ADMIN`, `COSECHA`). Las fechas solo-día usan `America/Guatemala`. `numero_boleta` se normaliza con `UPPER(TRIM(valor))`; un valor vacío se guarda como `null`.
 
-| Método | Ruta | Body / Query | Descripción | Respuesta |
-|---|---|---|---|---|
-| GET | `/` | `page` (default 1), `limit` (default 20, máx. 100), `estado`, `empacadoraId`, `fechaInicio`, `fechaFin`, `soloPendientes`, `q` | Listado paginado; `q` busca número de boleta, envío o trazabilidad. Cada fila incluye `empacadoraNombre`, `librasAsignadas`, `librasPendientes` y `totalCosechas`. | `{ ok, page, limit, total, totalPages, boletas }` |
-| GET | `/:id` | – | Detalle de cabecera y desgloses con ciclo, lote, finca y cultivo; incluye saldo y total de desgloses. | `{ ok, boleta }` |
-| POST | `/` | `{ empacadoraId, numeroBoleta?, numeroEnvio?, fechaEnvio, libras, librasRechazo?, librasVendidas?, motivoRechazo?, observaciones?, codigoTrazabilidad? }` | Crea cabecera en `PENDIENTE`; acepta camelCase y snake_case. | `{ ok, boleta }` (201) |
-| PATCH | `/:id` | Cualquier campo editable de la cabecera | Edita una boleta no liquidada/anulada. No permite reducir `libras` por debajo de lo ya asignado (**409** `BOLETA_LIBRAS_MENOR_A_ASIGNADO`); recalcula `PENDIENTE`/`DESGLOSADA`. | `{ ok, boleta }` |
-| PATCH | `/:id/anular` | `{ motivoAnulacion }` | Anula solo con motivo y sin cosechas desglosadas; devuelve **409** `BOLETA_CON_COSECHAS` si existen desgloses y **409** `BOLETA_LIQUIDADA` si ya fue liquidada. | `{ ok, boleta }` |
-| POST | `/:id/cosechas` | `{ cicloLoteId, fecha?, librasCampo, librasRechazo?, librasVendidas?, observaciones? }` | Agrega un desglose; fecha omitida usa `fecha_envio`. El total asignado no puede superar el pilar (**409** `BOLETA_SALDO_EXCEDIDO`). | `{ ok, cosecha, boleta, librasAsignadas, librasPendientes, totalCosechas }` (201) |
-| DELETE | `/:id/cosechas/:cosechaId` | – | Elimina un desglose y recalcula saldo/estado. No disponible para boletas `LIQUIDADA` o `ANULADA`. | `{ ok, boleta, librasAsignadas, librasPendientes, totalCosechas }` |
+### Filtros comunes de listado y exportación
+
+| Query | Tipo | Regla |
+|---|---|---|
+| `estado` | enum | `PENDIENTE`, `DESGLOSADA`, `LIQUIDADA`, `ANULADA` |
+| `empacadoraId`, `fincaId`, `loteId`, `cicloLoteId`, `cultivoId` | texto no vacío | Identificador exacto; los últimos cuatro filtran por los desgloses asociados |
+| `estadoCiclo` | enum | `ABIERTO`, `CERRADO`; filtra ciclos de los desgloses |
+| `fechaInicio`, `fechaFin` | fecha | Rango inclusivo sobre `fecha_envio` |
+| `soloPendientes`, `conRechazo` | boolean | `true` o `false`; `conRechazo` considera el rechazo de cabecera o de algún desglose |
+| `lbsMin`, `lbsMax` | número >= 0 | Rango inclusivo sobre `boleta.libras` |
+| `q` | texto no vacío | Búsqueda case-insensitive en número de boleta/envío, trazabilidad, empacadora, observaciones, ciclo, lote y finca |
+| `sortBy` | enum | `fechaEnvio` (default), `numeroBoleta`, `empacadora`, `estado`, `libras`, `librasRechazo`, `librasVendidas`, `createdat` |
+| `sortDir` | enum | `desc` (default), `asc` |
+| `page`, `limit` | entero | `page` default `1`; `limit` default `20`, rango `1..100` |
+| `mesResumen` | `YYYY-MM` | Mes del resumen mensual; si se omite usa el mes calendario actual en `America/Guatemala`. Un valor inválido devuelve **400** `FILTRO_INVALIDO`. Solo aplica al listado. |
+
+Los filtros se combinan con `AND`. El listado se ordena con un segundo criterio fijo (`id DESC`) para mantener páginas estables. `resumen` se calcula sobre todas las boletas coincidentes, antes de paginar. `resumenMensual` se calcula independientemente de los filtros y la paginación sobre `fecha_envio` en el mes completo de Guatemala, excluyendo boletas `ANULADA`.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/` | Devuelve `{ ok, page, limit, total, totalPages, resumen, resumenMensual, boletas }`. Cada fila contiene las columnas de cabecera de `boleta_cosecha`, `empacadora: { id, nombre }`, `empacadoraNombre`, `librasAsignadas`, `librasPendientes`, `totalCosechas`, `librasFiltradas`, `cultivos`, `cultivoNombre` y `variedadNombre`. `cultivos` contiene los cultivos deduplicados `{ id, nombre, variedad }` de sus desgloses. `cultivoNombre` es el nombre común, `"Varios"` si hay más de un cultivo o `null` si no hay desgloses; `variedadNombre` es la variedad común, `"Varias"` si hay más de una, o `null` si no hay desglose/variedad común. `librasFiltradas` es `null` sin filtro de finca/lote/ciclo/cultivo; si hay filtro, suma solo los desgloses que cumplen el filtro, sin cambiar `boletas[].libras`. |
+| GET | `/export` | Mismos filtros y orden que `/`, sin paginación. CSV UTF-8 con BOM y nombre `boletas_cosecha.csv`. Columnas: `id`, `empacadora_id`, `empacadora_nombre`, `numero_boleta`, `numero_envio`, `codigo_trazabilidad`, `estado`, `fecha_envio`, `libras`, `libras_asignadas`, `libras_pendientes`, `libras_rechazo`, `libras_vendidas`, `total_cosechas`, `libras_filtradas`, `observaciones`. |
+| GET | `/:id` | `{ ok, boleta }`: cabecera, empacadora, creador, desgloses, ciclo/lote/finca/cultivo y saldo total. |
+| POST | `/` | Body `{ empacadoraId, numeroBoleta?, numeroEnvio?, fechaEnvio, libras, librasRechazo?, librasVendidas?, motivoRechazo?, observaciones?, codigoTrazabilidad? }`. Crea `PENDIENTE`; también acepta sus equivalentes snake_case (`empacadoraid`, `numero_boleta`, `numero_envio`, `fecha_envio`, `libras_rechazo`, `libras_vendidas`, `motivo_rechazo`, `codigo_trazabilidad`). Devuelve `{ ok, boleta }` (201). |
+| PATCH | `/:id` | Acepta `empacadoraId`, `numeroBoleta`, `numeroEnvio`, `fechaEnvio`, `libras`, `librasRechazo`, `librasVendidas`, `motivoRechazo`, `observaciones`, `codigoTrazabilidad` (también snake_case). Solo edita boletas no `LIQUIDADA`/`ANULADA`; `libras` no puede quedar por debajo de lo asignado. Recalcula `PENDIENTE`/`DESGLOSADA`. Devuelve `{ ok, boleta }`. |
+| PATCH | `/:id/anular` | Body `{ motivoAnulacion }` (también `motivo_anulacion`). Anula solo si el motivo no está vacío y no existen desgloses. |
+| POST | `/:id/cosechas` | Body `{ cicloLoteId, fecha?, librasCampo, librasRechazo?, librasVendidas?, observaciones? }`. Si falta `fecha`, usa `fecha_envio`. Devuelve `{ ok, cosecha, boleta, librasAsignadas, librasPendientes, totalCosechas }` (201). |
+| DELETE | `/:id/cosechas/:cosechaId` | Elimina un desglose y recalcula saldo/estado. |
+
+`resumen` tiene exactamente estas claves: `{ totalBoletas, totalLibras, totalLibrasAsignadas, totalLibrasPendientes, totalLibrasRechazo, totalLibrasVendidas, boletasPendientes, totalLibrasFiltradas }`. `totalLibrasFiltradas` es `null` sin filtro de finca/lote/ciclo/cultivo.
+
+`resumenMensual` tiene exactamente estas claves: `{ mes, inicio, fin, totalBoletas, totalLibras, totalLibrasPendientes, totalLibrasRechazo }`. `mes` es `YYYY-MM`; `inicio` y `fin` son los límites inclusivos `YYYY-MM-DD` del mes en Guatemala. Libras pendientes son las libras de cabecera menos las libras asignadas; libras de rechazo suma `libras_rechazo` de cabecera. Los totales numéricos valen `0` si el mes no tiene boletas.
+
+Errores de negocio: número activo duplicado en la misma empacadora **409** `BOLETA_DUPLICADA`; saldo excedido **409** `BOLETA_SALDO_EXCEDIDO`; libras de cabecera inferiores a las asignadas **409** `BOLETA_LIBRAS_MENOR_A_ASIGNADO`; boleta `LIQUIDADA` o `ANULADA` no editable **409** `BOLETA_LIQUIDADA` / `BOLETA_ANULADA`; anulación con desgloses **409** `BOLETA_CON_COSECHAS`; motivo vacío **400** `MOTIVO_ANULACION_REQUERIDO`. Referencias inexistentes devuelven **404** con `BOLETA_NO_ENCONTRADA`, `COSECHA_NO_ENCONTRADA` o `CICLO_NO_ENCONTRADO`.
 
 ---
 
 ## Cosechas – `/api/cosechas` 🔒
 
-> Todas las rutas salvo `GET /cultivos` usan `authenticateToken` + `soloCosechas` → **solo `ADMIN` y `COSECHA`** (403 en otro rol). `GET /cultivos` solo requiere autenticación.
+Todas estas rutas requieren `authenticateToken` + `soloCosechas` (`ADMIN`, `COSECHA`), excepto `GET /cultivos`, que requiere autenticación pero no `soloCosechas`. Los filtros de fecha solo-día usan el inicio/fin del día de negocio en `America/Guatemala`.
 
-| Método | Ruta | Rol extra | Body | Descripción | Respuesta |
-|---|---|---|---|---|---|
-| POST | `/` | ADMIN/COSECHA | `{ boletaCosechaId, cicloLoteId, fecha?, librasCampo, librasRechazo?, librasVendidas?, observaciones? }` | Registra un desglose y reutiliza las validaciones de saldo/estado de la boleta. | `{ ok: true, cosecha, boleta, librasAsignadas, librasPendientes, totalCosechas }` (201) |
-| GET | `/` | ADMIN/COSECHA | `boletaCosechaId`, `cicloLoteId`, `loteId`, `fincaId`, `cultivoId`, `fechaInicio`, `fechaFin` (todos opcionales) | Lista con boleta y ciclo/lote/finca/cultivo relacionados. | **envuelto** `{ ok: true, cosechas: [...] }` |
-| DELETE | `/:id` | ADMIN/COSECHA | – | Elimina un desglose y recalcula el estado/saldo de su boleta. | `{ ok, boleta, librasAsignadas, librasPendientes, totalCosechas }` |
-| GET | `/empacadoras` | ADMIN/COSECHA | – | Catálogo de empacadoras activas. | **array plano** `[{ id, nombre }]` |
-| GET | `/cultivos` | (autenticado) | – | Cultivos y parámetros de proyección `dias_a_cosecha`, `tipo_cosecha`, `curva_semanal`. | **array plano** |
-| GET | `/balance` | ADMIN/COSECHA | `fincaId`, `cultivoId`, `estado=ABIERTO\|CERRADO`, `anio`, `semanaInicio`, `semanaFin`, `incluirSinProyeccion` (default `true`) | Balance estimado/real por ciclo y semanas domingo–sábado en `America/Guatemala`; semana 1 contiene el 1 de enero. Incluye filas, semanas y resumen. | `{ ok, filas, semanas, resumen }` |
-| GET | `/balance/export` | ADMIN/COSECHA | Mismos filtros que `/balance` | Exporta los mismos datos como CSV UTF-8 con BOM para Excel. | `balance_cosechas.csv` |
+### `GET /` y `GET /export`
 
-El balance estima fecha desde `fechasiembra + cultivo.dias_a_cosecha + dias_atraso` si el ciclo no tiene fecha estimada persistida. Proyecta ciclos `PICO_CORTO` usando `curva_semanal`; los ciclos `CONTINUA` sin curva no reciben reparto inventado.
+| Query | Tipo | Regla |
+|---|---|---|
+| `boletaCosechaId`, `cicloLoteId`, `loteId`, `fincaId`, `cultivoId`, `empacadoraId` | texto no vacío | Identificador exacto |
+| `estadoBoleta` | enum | `PENDIENTE`, `DESGLOSADA`, `LIQUIDADA`, `ANULADA` |
+| `estadoCiclo` | enum | `ABIERTO`, `CERRADO` |
+| `fechaInicio`, `fechaFin` | fecha | Rango inclusivo sobre `cosecha.fecha` |
+| `fechaEnvioInicio`, `fechaEnvioFin` | fecha | Rango inclusivo sobre `boleta_cosecha.fecha_envio` |
+| `conRechazo` | boolean | `true`: `libras_rechazo > 0`; `false`: `null` o `0` |
+| `lbsMin`, `lbsMax` | número >= 0 | Rango inclusivo sobre `libras_campo` |
+| `q` | texto no vacío | Búsqueda case-insensitive en número de boleta/envío, trazabilidad, empacadora, ciclo, lote, finca, cultivo, variedad y observaciones |
+| `sortBy` | enum | `fecha` (default), `librasCampo`, `librasVendidas`, `librasRechazo`, `fechaEnvio`, `numeroBoleta`, `empacadora`, `finca`, `lote`, `ciclo`, `cultivo`, `estadoBoleta`, `createdat` |
+| `sortDir` | enum | `desc` (default), `asc` |
+| `page`, `limit` | entero | `page` default `1`; `limit` default `20`, rango `1..100` |
+
+La respuesta de `GET /` es `{ ok, page, limit, total, totalPages, resumen, cosechas }`. `resumen` se calcula sobre todas las cosechas coincidentes, no solo la página: `{ totalRegistros, totalLibrasCampo, totalLibrasVendidas, totalLibrasRechazo, porcentajeRechazo, boletasUnicas }`. `porcentajeRechazo` es `null` si `totalLibrasCampo` es cero. Cada elemento mantiene las columnas de `cosecha`, `boleta_cosecha` (`id`, `numero_boleta`, `numero_envio`, `codigo_trazabilidad`, `fecha_envio`, `estado`, `libras`, `libras_rechazo`, `libras_vendidas`, `empacadora: { id, nombre }`) y `ciclo_lote` (`id`, `codigo`, `estado`, `lote: { id, codigo, finca: { id, nombre } }`, `cultivo: { id, nombre, variedad }`), además de `cicloLoteId`, `cicloCodigo`, `cicloEstado`, `lote` y `cultivo`.
+
+`GET /export` aplica los mismos filtros/orden y exporta todo el conjunto, sin paginación, como CSV UTF-8 con BOM y nombre `historial_cosechas.csv`. Las columnas, en orden, son `id`, `fecha`, `libras_campo`, `libras_vendidas`, `libras_rechazo`, `observaciones`, `createdat`, `boleta_id`, `numero_boleta`, `numero_envio`, `codigo_trazabilidad`, `estado_boleta`, `fecha_envio`, `libras_boleta`, `empacadora_id`, `empacadora_nombre`, `ciclo_lote_id`, `ciclo_codigo`, `estado_ciclo`, `lote_id`, `lote_codigo`, `finca_id`, `finca_nombre`, `cultivo_id`, `cultivo_nombre`, `cultivo_variedad`.
+
+### Análisis de un ciclo
+
+`GET /ciclos/:cicloLoteId/analisis` acepta `fechaInicio`, `fechaFin`, `empacadoraId`, `page` (default `1`), `limit` (default `20`, máximo `100`), `sortBy` (`fecha` default, `librasCampo`, `librasVendidas`, `librasRechazo`, `numeroBoleta`, `empacadora`) y `sortDir` (`desc` default, `asc`). El filtro de fechas limita los cortes incluidos en KPIs, los valores reales de la serie y las entregas; la curva proyectada sigue cubriendo las semanas de proyección del ciclo. Los cortes con boleta `ANULADA` se excluyen.
+
+Respuesta `{ ok, ciclo, kpis, serieSemanal, porEmpacadora, entregas }`:
+
+- `ciclo`: `{ id, codigo, estado, loteId, loteCodigo, fincaId, fincaNombre, cultivoId, cultivoNombre, cultivoVariedad, tipoCosecha, diasACosecha, curvaSemanal, fechaSiembra, fechaCierre, diasAtraso, fechaEstimadaCosecha, areamanzanas, areametroslineales, areahectareas, lbsMzEstimado, observaciones }`. Si no existe una fecha estimada persistida, se deriva de `fechaSiembra + diasACosecha + diasAtraso`.
+- `kpis`: `{ lbTotalEstimado, lbCosechado, lbVendidas, lbRechazo, porcentajeRechazo, diferencia, porcentajeCumplimiento, lbsPorMzReal, lbsPorMetroLineal, totalCortes, totalBoletasUnicas, primerCorteFecha, ultimoCorteFecha }`. Ratios o diferencias sin denominador/dato suficiente son `null`.
+- `serieSemanal`: array ordenado por fecha con `{ key, label, inicio, fin, proyectado, real, rechazo, vendidas, acumuladoProyectado, acumuladoReal }`; cada semana es domingo–sábado en `America/Guatemala`. La proyección usa `cultivo.tipo_cosecha` y `cultivo.curva_semanal`.
+- `porEmpacadora`: array ordenado por `librasCampo DESC`, con `{ empacadoraId, empacadoraNombre, totalBoletas, totalCortes, librasCampo, librasVendidas, librasRechazo, porcentajeRechazo }`.
+- `entregas`: `{ page, limit, total, totalPages, items }`. Cada item contiene `{ id, fecha, librasCampo, librasVendidas, librasRechazo, observaciones, createdat, boleta }`. `boleta` es `{ id, numeroBoleta, numeroEnvio, codigoTrazabilidad, estado, fechaEnvio, librasTotal, empacadoraId, empacadoraNombre }`.
+
+Un ciclo inexistente devuelve **404** `{ message, codigo: "CICLO_NO_ENCONTRADO" }`.
+
+### Balance semanal
+
+`GET /balance` y `/balance/export` aceptan `fincaId`, `cultivoId`, `cicloLoteId`, `loteId`, `estado` (`ABIERTO` o `CERRADO`), `q` (finca/lote/ciclo/cultivo), `anio`, `semanaInicio`, `semanaFin`, `incluirSinProyeccion` (default `true`), `sortBy` (`fechaSiembra`, `fechaEstimadaCosecha` default, `finca`, `lote`, `ciclo`, `lbTotalEstimado`, `lbCosechado`, `diferencia`, `lbsMetroLineal`) y `sortDir` (`desc` default, `asc`). `page` default `1`; `limit` default `50`, rango `1..100`.
+
+`GET /balance` devuelve `{ ok, page, limit, total, totalPages, filas, semanas, resumen }`. `total`, `resumen` y `semanas` se calculan antes de paginar y son invariantes entre páginas. `resumen` es `{ totalCiclos, totalEstimado, totalCosechado, totalVendidas, totalRechazo, diferenciaTotal, porcentajeCumplimiento, boletasPendientesCount, librasPendientesAsignar }`; `porcentajeCumplimiento` es `null` si el estimado total es cero. Cada elemento de `semanas` es `{ key, label, inicio, fin, totalProyectado, totalReal }`.
+
+`GET /balance/export` ignora la paginación y exporta todas las filas filtradas/ordenadas a CSV UTF-8 con BOM y nombre `balance_cosechas.csv`. Columnas, en orden: `cicloLoteId`, `cicloCodigo`, `estado`, `fincaNombre`, `loteCodigo`, `cultivoNombre`, `cultivoVariedad`, `fechaEstimadaCosecha`, `lbTotalEstimado`, `lbCosechado`, `lbRechazo`, `lbVendidas`, `diferencia`, `lbsMetroLineal`, `semanaProduccion1`, `semanaProduccion2`, `proyeccionSemanal`, `realSemanal`.
+
+### Otros endpoints de cosechas
+
+| Método | Ruta | Contrato |
+|---|---|---|
+| POST | `/` | Body `{ boletaCosechaId, cicloLoteId, fecha?, librasCampo, librasRechazo?, librasVendidas?, observaciones? }`; respuesta `{ ok, cosecha, boleta, librasAsignadas, librasPendientes, totalCosechas }` (201). |
+| DELETE | `/:id` | Elimina un desglose y recalcula saldo/estado de la boleta. Respuesta `{ ok, boleta, librasAsignadas, librasPendientes, totalCosechas }`. |
+| GET | `/empacadoras` | Array de empacadoras activas ordenadas por `nombre ASC`: `[{ id, nombre }]`. Con `?incluirInactivas=true` devuelve todas (activas e inactivas) ordenadas por `nombre ASC` como `[{ id, nombre, activo, createdat, totalBoletas }]`. |
+| POST | `/empacadoras` | Body `{ nombre }`. Crea una empacadora con `activo: true`. Respuesta **201** `{ ok: true, empacadora: { id, nombre, activo, createdat } }`. |
+| PATCH | `/empacadoras/:id` | Body `{ activo: boolean }` (obligatorio). El `nombre` es **inmutable**: si el body incluye `nombre` (distinto de `undefined`) → **400** `EMPACADORA_NOMBRE_INMUTABLE`. Solo activa/desactiva (no hay `DELETE` físico). Respuesta **200** `{ ok: true, empacadora: { id, nombre, activo, createdat } }`. |
+| GET | `/cultivos` | Array de cultivos: `[{ id, nombre, variedad, dias_a_cosecha, tipo_cosecha, curva_semanal }]`. |
+
+Las respuestas de error de estos endpoints usan `{ message, codigo }`. Los filtros inválidos devuelven **400** (`PAGINACION_INVALIDA`, `ORDEN_INVALIDO`, `FILTRO_INVALIDO`, `FECHA_INVALIDA`, `RANGO_FECHAS_INVALIDO`, `RANGO_LIBRAS_INVALIDO` o código específico de enum); la falta de acceso por rol devuelve **403**. Exportaciones CSV citan campos según RFC 4180 y neutralizan valores de texto que empiecen con `=`, `+`, `-` o `@`.
+
+### Empacadoras (CRUD administrativo)
+
+Todas las rutas `/empacadoras*` exigen `authenticateToken` + `soloCosechas` (`ADMIN`, `COSECHA`).
+
+- **Normalización:** `nombre` se normaliza con `.trim()`. Si queda vacío (o no es texto) → **400** `NOMBRE_REQUERIDO`; máximo **120** caracteres (excedido → **400** `NOMBRE_REQUERIDO`).
+- **`nombre` inmutable en `PATCH`:** el nombre solo se define en `POST /empacadoras` y **no puede modificarse**. Si el body de `PATCH /empacadoras/:id` incluye `nombre` (distinto de `undefined`) → **400** `{ message: "El nombre de la empacadora no se puede modificar.", codigo: "EMPACADORA_NOMBRE_INMUTABLE" }`. El `PATCH` acepta únicamente `{ activo: boolean }`.
+- **Duplicados:** se validan en código (case-insensitive, `findFirst` con `nombre equals mode: insensitive`, dentro de una transacción serializable) → **409** `EMPACADORA_DUPLICADA`.
+- **Sin `DELETE` físico:** se desactiva/reactiva cambiando `activo` vía `PATCH`.
+
+| Query / Campo | Detalle |
+|---|---|
+| `incluirInactivas` | boolean (`true`/`false`, default `false`), solo en `GET /empacadoras`. `false` → `[{ id, nombre }]` (solo activas); `true` → `[{ id, nombre, activo, createdat, totalBoletas }]` (todas). |
+| `activo` | boolean **obligatorio** en `PATCH /empacadoras/:id`. Ausente o no booleano → **400** `CAMPO_INVALIDO`. |
+
+Códigos de error de empacadoras: **400** `NOMBRE_REQUERIDO`, **400** `EMPACADORA_NOMBRE_INMUTABLE` (`PATCH` con `nombre`), **400** `CAMPO_INVALIDO` (`activo` ausente o no booleano), **400** `FILTRO_INVALIDO` (`incluirInactivas` inválido), **404** `EMPACADORA_NO_ENCONTRADA`, **409** `EMPACADORA_DUPLICADA`.
 
 ---
 
@@ -797,7 +883,7 @@ Todo lo demás requiere `Authorization: Bearer <token>`.
 2. **Catálogos para selects** (recomendado):
    - Bodegas: `GET /api/inventario/bodegas` 🔒 → **array plano** `[{ id, nombre }]`. ⚠️ **Ya no existe** `/api/catalogos/bodegas`.
    - Fincas+lotes: `GET /api/fincas/fincas-lotes` 🔒 → **array plano**. ⚠️ **Ya no existe** `/api/catalogos/fincas-lotes`.
-   - Empacadoras: `GET /api/cosechas/empacadoras` 🔒 (ADMIN/COSECHA) → array plano.
+   - Empacadoras: `GET /api/cosechas/empacadoras` 🔒 (ADMIN/COSECHA) → array plano (`?incluirInactivas=true` para administrarlas; `POST`/`PATCH /:id` disponibles).
    - Cultivos: `GET /api/cosechas/cultivos` 🔒 → array plano.
    - Proveedores: `GET /api/proveedores/catalogo` → array plano.
    - Categorías: `GET /api/productos/categorias` → array plano.

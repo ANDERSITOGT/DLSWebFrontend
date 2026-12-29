@@ -24,6 +24,15 @@ export type BoletaCosecha = {
   totalCosechas?: number;
   cosecha?: Cosecha[];
   cosechas?: Cosecha[];
+  cultivos?: BoletaCultivo[];
+  cultivoNombre?: string | null;
+  variedadNombre?: string | null;
+};
+
+export type BoletaCultivo = {
+  id: string;
+  nombre: string;
+  variedad: string | null;
 };
 
 export type BoletaCosechaFila = BoletaCosecha & {
@@ -68,6 +77,7 @@ export type BoletasFiltros = {
   conRechazo?: boolean;
   lbsMin?: number;
   lbsMax?: number;
+  mesResumen?: string;
   q?: string;
   sortBy?: "fechaEnvio" | "numeroBoleta" | "empacadora" | "estado" | "libras" | "librasRechazo" | "librasVendidas" | "createdat";
   sortDir?: "asc" | "desc";
@@ -84,6 +94,16 @@ export type BoletasResumen = {
   totalLibrasFiltradas: number | null;
 };
 
+export type BoletasResumenMensual = {
+  mes: string;
+  inicio: string;
+  fin: string;
+  totalBoletas: number;
+  totalLibras: number;
+  totalLibrasPendientes: number;
+  totalLibrasRechazo: number;
+};
+
 export type BoletasPaginadas = {
   ok: boolean;
   page: number;
@@ -91,6 +111,7 @@ export type BoletasPaginadas = {
   total: number;
   totalPages: number;
   resumen: BoletasResumen;
+  resumenMensual: BoletasResumenMensual;
   boletas: BoletaCosechaFila[];
 };
 
@@ -115,6 +136,7 @@ export const boletasCosechaService = {
     const exportFiltros = { ...filtros };
     delete exportFiltros.page;
     delete exportFiltros.limit;
+    delete exportFiltros.mesResumen;
     const response = await apiFetch(`/api/boletas-cosecha/export${queryString(exportFiltros)}`);
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
