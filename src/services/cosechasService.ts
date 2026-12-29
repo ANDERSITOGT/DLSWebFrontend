@@ -134,8 +134,8 @@ export type EmpacadoraAdmin = {
 };
 
 export type EmpacadoraActualizarPayload = {
-  nombre?: string;
-  activo?: boolean;
+  /** El nombre de la empacadora es crítico: solo se puede activar o desactivar. */
+  activo: boolean;
 };
 
 export type BalanceSortBy =
