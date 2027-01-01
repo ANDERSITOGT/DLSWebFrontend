@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDebounce } from "@/hooks/useDebounce";
-import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileText, LayoutGrid, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, TableProperties, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileText, Info, LayoutGrid, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, TableProperties, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Tooltip } from "radix-ui";
 import { Badge } from "@/components/ui/Badge";
 import { BuscadorSelect, type BuscadorSelectOption } from "@/components/ui/BuscadorSelect";
 import { Button } from "@/components/ui/button";
@@ -37,8 +38,63 @@ type FormBoleta = {
 
 const emptyForm = (): FormBoleta => ({
   empacadoraId: "", numeroBoleta: "", numeroEnvio: "", fechaEnvio: new Date().toLocaleDateString("en-CA"),
-  libras: "", librasRechazo: "", librasVendidas: "", codigoTrazabilidad: "", observaciones: "",
+  libras: "", librasRechazo: "0", librasVendidas: "", codigoTrazabilidad: "", observaciones: "",
 });
+
+/** Convierte el texto de un input numérico a número solo si es válido; si no, null. */
+const numeroDeInput = (value: string) => {
+  const limpio = value.trim();
+  if (limpio === "") return null;
+  const numero = Number(limpio);
+  return Number.isFinite(numero) ? numero : null;
+};
+
+/** Libras vendidas sugeridas: totales − rechazo, sin bajar de cero. */
+const calcularVendidas = (totales: string, rechazo: string) => {
+  const total = numeroDeInput(totales);
+  if (total === null) return "";
+  const rechazoNum = numeroDeInput(rechazo) ?? 0;
+  return String(Math.max(0, total - rechazoNum));
+};
+
+/** Etiqueta con ícono Info + tooltip nativo (hover en escritorio). */
+function LabelAyuda({ htmlFor, children, help, requerido }: { htmlFor: string; children: React.ReactNode; help: string; requerido?: boolean }) {
+  return (
+    <Label htmlFor={htmlFor}>
+      {children}
+      {requerido && <span className="text-rose-500">*</span>}
+      <Tooltip.Root delayDuration={150}>
+        <Tooltip.Trigger asChild>
+          <span
+            role="img"
+            aria-label={`Ayuda: ${help}`}
+            tabIndex={0}
+            className="inline-flex cursor-help items-center text-slate-400 transition-colors hover:text-emerald-600"
+          >
+            <Info size={13} />
+          </span>
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content
+            side="top"
+            align="start"
+            sideOffset={6}
+            collisionPadding={12}
+            className="z-[80] max-w-64 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs leading-snug text-slate-700 shadow-lg animate-in fade-in-0 zoom-in-95 duration-150"
+          >
+            {help}
+            <Tooltip.Arrow className="fill-white" />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Label>
+  );
+}
+
+/** Texto de ayuda breve debajo de campos que suelen confundirse. */
+function Ayuda({ children }: { children: React.ReactNode }) {
+  return <p className="text-[11px] leading-snug text-slate-500">{children}</p>;
+}
 
 const statusClass: Record<string, string> = {
   PENDIENTE: "bg-amber-100 text-amber-800",
@@ -85,6 +141,9 @@ export function BoletasCosechaTab() {
   const [modal, setModal] = useState<"crear" | "editar" | null>(null);
   const [editando, setEditando] = useState<BoletaCosecha | null>(null);
   const [form, setForm] = useState<FormBoleta>(emptyForm);
+  // `false` = Libras vendidas se recalcula sola (totales − rechazo).
+  // `true` = el usuario escribió el valor (o la boleta ya venía con uno): se respeta tal cual.
+  const [vendidasEditadoManualmente, setVendidasEditadoManualmente] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [seleccionada, setSeleccionada] = useState<BoletaCosecha | null>(null);
   const [detalle, setDetalle] = useState<BoletaCosecha | null>(null);
@@ -182,7 +241,7 @@ export function BoletasCosechaTab() {
       setEmpacadoras(loadedEmpacadoras);
       setFincas(loadedFincas);
       setCultivos(loadedCultivos);
-    }).catch((loadError: unknown) => setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los catÃ¡logos.")));
+    }).catch((loadError: unknown) => setError(mensajeDeApiError(loadError, null, "No se pudieron cargar los catálogos.")));
   }, []);
 
     useEffect(() => {
@@ -245,7 +304,7 @@ export function BoletasCosechaTab() {
   const cicloOptions: BuscadorSelectOption[] = ciclos.map((item) => ({
     value: item.cicloLoteId ?? item.id,
     label: item.cicloCodigo ?? item.codigo,
-    description: `Estado: ${item.cicloEstado ?? item.estado}${item.cultivo?.nombre ? ` Â· ${item.cultivo.nombre}` : ""}`,
+    description: `Estado: ${item.cicloEstado ?? item.estado}${item.cultivo?.nombre ? ` · ${item.cultivo.nombre}` : ""}`,
   }));
     const abrirFormulario = (boleta?: BoletaCosecha) => {
     setError(null);
@@ -258,24 +317,37 @@ export function BoletasCosechaTab() {
       }
     }
     setEditando(boleta ?? null);
-    setForm(boleta ? {
-      empacadoraId: boleta.empacadoraId ?? boleta.empacadoraid ?? "",
-      numeroBoleta: boleta.numero_boleta ?? "",
-      numeroEnvio: boleta.numero_envio ?? "",
-      fechaEnvio: boleta.fecha_envio?.slice(0, 10) ?? "",
-      libras: String(boleta.libras ?? ""),
-      librasRechazo: String(boleta.libras_rechazo ?? ""),
-      librasVendidas: String(boleta.libras_vendidas ?? ""),
-      codigoTrazabilidad: boleta.codigo_trazabilidad ?? "",
-      observaciones: boleta.observaciones ?? "",
-    } : emptyForm());
+    if (boleta) {
+      // Si la boleta ya trae librasVendidas guardadas, se respeta el dato de la BD.
+      const vendidasGuardadas = boleta.libras_vendidas;
+      setVendidasEditadoManualmente(vendidasGuardadas !== null && vendidasGuardadas !== undefined);
+      setForm({
+        empacadoraId: boleta.empacadoraId ?? boleta.empacadoraid ?? "",
+        numeroBoleta: boleta.numero_boleta ?? "",
+        numeroEnvio: boleta.numero_envio ?? "",
+        fechaEnvio: boleta.fecha_envio?.slice(0, 10) ?? "",
+        libras: String(boleta.libras ?? ""),
+        // Si el rechazo viene nulo/vacío se muestra 0 (coherente con el payload: 0 por defecto).
+        librasRechazo: boleta.libras_rechazo === null || boleta.libras_rechazo === undefined
+          ? "0"
+          : String(boleta.libras_rechazo),
+        librasVendidas: vendidasGuardadas === null || vendidasGuardadas === undefined
+          ? ""
+          : String(vendidasGuardadas),
+        codigoTrazabilidad: boleta.codigo_trazabilidad ?? "",
+        observaciones: boleta.observaciones ?? "",
+      });
+    } else {
+      setVendidasEditadoManualmente(false);
+      setForm(emptyForm());
+    }
         setModal(boleta ? "editar" : "crear");
   };
 
   /**
-   * Soporte para enlaces externos (p. ej. Acciones rÃ¡pidas): `?accion=nueva`
-   * abre el Sheet de Nueva boleta. El parÃ¡metro se limpia con `replace: true`
-   * para que no vuelva a abrir el Sheet al recargar la pÃ¡gina.
+   * Soporte para enlaces externos (p. ej. Acciones rápidas): `?accion=nueva`
+   * abre el Sheet de Nueva boleta. El parámetro se limpia con `replace: true`
+   * para que no vuelva a abrir el Sheet al recargar la página.
    */
   useEffect(() => {
     if (searchParams.get("accion") !== "nueva") return;
@@ -286,10 +358,37 @@ export function BoletasCosechaTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  /** Cambia totales o rechazo y, si el usuario no editó vendidas a mano, recalcula vendidas. */
+  const cambiarLibras = (campo: "libras" | "librasRechazo", valor: string) => {
+    setForm((prev) => {
+      const siguiente = { ...prev, [campo]: valor };
+      if (!vendidasEditadoManualmente) {
+        siguiente.librasVendidas = calcularVendidas(siguiente.libras, siguiente.librasRechazo);
+      }
+      return siguiente;
+    });
+  };
+
+  const cambiarVendidasManualmente = (valor: string) => {
+    setVendidasEditadoManualmente(true);
+    setForm((prev) => ({ ...prev, librasVendidas: valor }));
+  };
+
+  const recalcularVendidas = () => {
+    setVendidasEditadoManualmente(false);
+    setForm((prev) => ({ ...prev, librasVendidas: calcularVendidas(prev.libras, prev.librasRechazo) }));
+  };
+
   const guardarBoleta = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.empacadoraId || !form.fechaEnvio || Number(form.libras) <= 0) {
       setError("Selecciona una empacadora, indica la fecha y registra libras totales mayores que cero.");
+      return;
+    }
+    // Libras vendidas: solo se exige que no sea negativa; no debe cuadrar con totales − rechazo.
+    const vendidasNum = numeroDeInput(form.librasVendidas);
+    if (vendidasNum !== null && vendidasNum < 0) {
+      setError("Las libras vendidas no pueden ser negativas.");
       return;
     }
     setGuardando(true);
@@ -301,7 +400,8 @@ export function BoletasCosechaTab() {
       fechaEnvio: fechaDiaAISO(form.fechaEnvio),
       libras: Number(form.libras),
       librasRechazo: Number(form.librasRechazo) || 0,
-      librasVendidas: Number(form.librasVendidas) || 0,
+      // Se guarda tal cual lo ingresó el usuario (o el cálculo automático); vacío = 0.
+      librasVendidas: vendidasNum ?? 0,
       codigoTrazabilidad: form.codigoTrazabilidad.trim() || undefined,
       observaciones: form.observaciones.trim() || undefined,
     };
@@ -442,7 +542,7 @@ export function BoletasCosechaTab() {
 
   const sortHeader = (label: string, field: NonNullable<BoletasFiltros["sortBy"]>) =>
     <button type="button" onClick={() => sortClick(field)} className="whitespace-nowrap hover:text-emerald-700">
-      {label}{sortBy === field ? (sortDir === "asc" ? " â†‘" : " â†“") : ""}
+      {label}{sortBy === field ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
     </button>;
 
   const filtroPorDesglose = Boolean(filterFincaId || filterLoteId || filterCicloId || cultivoId);
@@ -461,8 +561,8 @@ export function BoletasCosechaTab() {
     cultivoId: "Cultivo",
     estadoCiclo: "Estado del ciclo",
     conRechazo: "Rechazo",
-    lbsMin: "Lbs mÃ­n.",
-    lbsMax: "Lbs mÃ¡x.",
+    lbsMin: "Lbs mín.",
+    lbsMax: "Lbs máx.",
     soloPendientes: "Saldo pendiente",
   };
   const etiquetaFiltro = (key: string, value: unknown) => {
@@ -475,7 +575,7 @@ export function BoletasCosechaTab() {
     }
     if (key === "cultivoId") {
       const cultivo = cultivos.find((item) => item.id === value);
-      return cultivo ? `${cultivo.nombre}${cultivo.variedad ? ` Â· ${cultivo.variedad}` : ""}` : String(value);
+      return cultivo ? `${cultivo.nombre}${cultivo.variedad ? ` · ${cultivo.variedad}` : ""}` : String(value);
     }
     if (key === "conRechazo") return value === true || value === "true" ? "Con rechazo" : "Sin rechazo";
     if (key === "soloPendientes") return "Solo con saldo pendiente";
@@ -522,9 +622,18 @@ export function BoletasCosechaTab() {
   };
   const cargandoInicial = loading && !hasLoaded;
 
+  // Aviso no bloqueante: vendidas no cuadra con totales − rechazo.
+  const totalesNum = numeroDeInput(form.libras);
+  const vendidasNumActual = numeroDeInput(form.librasVendidas);
+  const esperadoVendidas = totalesNum === null ? null : totalesNum - (numeroDeInput(form.librasRechazo) ?? 0);
+  const diferenciaVendidas = totalesNum !== null && vendidasNumActual !== null && esperadoVendidas !== null
+    ? Math.abs(vendidasNumActual - esperadoVendidas)
+    : 0;
+  const mostrarAvisoVendidas = diferenciaVendidas > 0.001;
+
   const anularBoleta = async () => {
     if (!seleccionada || !motivoAnulacion.trim()) {
-      setDetailError("Escribe el motivo de anulaciÃ³n.");
+      setDetailError("Escribe el motivo de anulación.");
       return;
     }
     setDetailBusy(true);
@@ -543,21 +652,34 @@ export function BoletasCosechaTab() {
   };
 
   return (
+    <Tooltip.Provider delayDuration={150} skipDelayDuration={300}>
     <section className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">Boletas de recepciÃ³n</h1>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">Boletas de recepción</h1>
           <p className="text-sm text-slate-500">Registro de boletas, saldo pendiente y desgloses por ciclo.</p>
         </div>
-        <Button
-          onClick={() => abrirFormulario()}
-          aria-label="Nueva boleta"
-          className="gap-1.5 bg-emerald-600 font-semibold text-white shadow-sm hover:bg-emerald-700"
-        >
-          <Plus size={16} strokeWidth={2.5} />
-          <span className="hidden sm:inline">Nueva boleta</span>
-          <span className="sm:hidden">Nueva</span>
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void exportar()}
+            disabled={exporting || loading}
+            aria-label="Exportar CSV"
+            className="gap-1.5 border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+            <span className="hidden sm:inline">Exportar CSV</span>
+          </Button>
+          <Button
+            onClick={() => abrirFormulario()}
+            aria-label="Nueva boleta"
+            className="gap-1.5 bg-emerald-600 font-semibold text-white shadow-sm hover:bg-emerald-700"
+          >
+            <Plus size={16} strokeWidth={2.5} />
+            <span className="hidden sm:inline">Nueva boleta</span>
+            <span className="sm:hidden">Nueva</span>
+          </Button>
+        </div>
       </header>
 
       <div className="space-y-2.5">
@@ -587,13 +709,13 @@ export function BoletasCosechaTab() {
             <Input
               value={q}
               onChange={(event) => changeParam("q", event.target.value)}
-              placeholder="Buscar folio, envÃ­o o trazabilidad..."
+              placeholder="Buscar folio, envío o trazabilidad..."
               aria-label="Buscar boletas"
               className="h-9 border-slate-300 bg-white pl-9 pr-9 text-slate-900 placeholder:text-slate-400 focus-visible:border-emerald-500 focus-visible:ring-emerald-500/20"
             />
             <span className="absolute right-2 top-1/2 -translate-y-1/2">
               {q ? (
-                <button type="button" onClick={() => changeParam("q", "")} aria-label="Limpiar bÃºsqueda" className="rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700">
+                <button type="button" onClick={() => changeParam("q", "")} aria-label="Limpiar búsqueda" className="rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700">
                   <X size={15} />
                 </button>
               ) : loading ? <Loader2 size={15} className="animate-spin text-slate-400" /> : null}
@@ -605,9 +727,18 @@ export function BoletasCosechaTab() {
             onClick={abrirFiltros}
             aria-expanded={filtrosAbiertos}
             aria-label={hayFiltros ? `Filtros (${filtrosActivos.length})` : "Filtros"}
-            className={cn("gap-1.5 border-slate-200 bg-white font-semibold hover:bg-slate-50", hayFiltros ? "text-emerald-700" : "text-slate-700")}
+            className={cn(
+              "gap-1.5 border-slate-200 bg-white font-semibold hover:bg-slate-50",
+              hayFiltros && "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+            )}
           >
-            <SlidersHorizontal size={15} /> Filtros{hayFiltros ? ` (${filtrosActivos.length})` : ""}
+            <SlidersHorizontal size={15} />
+            <span className="hidden sm:inline">Filtros</span>
+            {hayFiltros && (
+              <span className="flex size-5 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white">
+                {filtrosActivos.length}
+              </span>
+            )}
           </Button>
 
           <div className="flex rounded-xl border border-slate-200 bg-white p-0.5">
@@ -629,16 +760,6 @@ export function BoletasCosechaTab() {
             <RefreshCw size={15} className={cn(loading && "animate-spin")} />
             <span className="hidden lg:inline">Actualizar</span>
           </Button>
-
-          <Button
-            variant="outline"
-            onClick={() => void exportar()}
-            disabled={exporting || loading}
-            className="gap-1.5 border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-            <span className="hidden lg:inline">Exportar CSV</span>
-          </Button>
         </div>
         {hayFiltros && (
           <div className="flex flex-wrap items-center gap-1.5">
@@ -653,31 +774,29 @@ export function BoletasCosechaTab() {
         )}
       </div>
 
-      <section aria-label="Resumen de boletas" className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Boletas</span>
-            <span className="text-lg font-extrabold leading-none text-slate-900">{resumen ? formatCantidad(resumen.totalBoletas) : "—"}</span>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Libras totales</span>
-            <span className="text-lg font-extrabold leading-none text-slate-900">{resumen ? libras(resumen.totalLibras) : "—"}</span>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">Pendientes</span>
-            <span className="text-lg font-extrabold leading-none text-amber-900">{resumen ? libras(resumen.totalLibrasPendientes) : "—"}</span>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Rechazo</span>
-            <span className="text-lg font-extrabold leading-none text-rose-900">{resumen ? libras(resumen.totalLibrasRechazo) : "—"}</span>
-          </div>
-          <div className="ml-auto flex items-center gap-1.5 text-[11px] text-slate-500">
-            {filtroPorDesglose && resumen && resumen.totalLibrasFiltradas !== null && (
-              <span className="font-semibold text-sky-700">{libras(resumen.totalLibrasFiltradas)} en este filtro</span>
-            )}
-            <span className={cn(hayFiltros ? "font-semibold text-emerald-700" : "")}>{hayFiltros ? "Según filtros aplicados" : "Todas las boletas"}</span>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">{formatCantidad(total)}</span>
-          </div>
+      <section aria-label="Resumen de boletas" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Boletas</p>
+          <p className="mt-0.5 text-lg font-extrabold leading-none text-slate-900">{resumen ? formatCantidad(resumen.totalBoletas) : "—"}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Libras totales</p>
+          <p className="mt-0.5 text-lg font-extrabold leading-none text-slate-900">{resumen ? libras(resumen.totalLibras) : "—"}</p>
+        </div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-700">Pendientes</p>
+          <p className="mt-0.5 text-lg font-extrabold leading-none text-amber-900">{resumen ? libras(resumen.totalLibrasPendientes) : "—"}</p>
+        </div>
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-rose-700">Rechazo</p>
+          <p className="mt-0.5 text-lg font-extrabold leading-none text-rose-900">{resumen ? libras(resumen.totalLibrasRechazo) : "—"}</p>
+        </div>
+        <div className="col-span-2 flex items-center justify-end gap-1.5 text-[11px] text-slate-500 lg:col-span-4">
+          {filtroPorDesglose && resumen && resumen.totalLibrasFiltradas !== null && (
+            <span className="font-semibold text-sky-700">{libras(resumen.totalLibrasFiltradas)} en este filtro</span>
+          )}
+          <span className={cn(hayFiltros ? "font-semibold text-emerald-700" : "")}>{hayFiltros ? "Según filtros aplicados" : "Todas las boletas"}</span>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">{formatCantidad(total)}</span>
         </div>
       </section>
 
@@ -713,20 +832,20 @@ export function BoletasCosechaTab() {
         <>
           {view === "table" ? (
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <Table className="min-w-[1180px]">
+              <Table className="min-w-[1200px]">
                 <TableHeader>
                   <TableRow className="hover:bg-slate-50">
-                    <TableHead className="h-9 px-3 text-[10px]">{sortHeader("Empacadora", "empacadora")}</TableHead>
-                    <TableHead className="h-9 px-3 text-[10px]">{sortHeader("Folio / Env\u00edo", "numeroBoleta")}</TableHead>
-                    <TableHead className="h-9 px-3 text-[10px]">Cultivo / variedad</TableHead>
-                    <TableHead className="h-9 px-3 text-[10px]">{sortHeader("Fecha env\u00edo", "fechaEnvio")}</TableHead>
-                    <TableHead className="h-9 px-3 text-[10px]">{sortHeader("Estado", "estado")}</TableHead>
-                    <TableHead className="h-9 px-3 text-right text-[10px]">{sortHeader("Libras totales", "libras")}</TableHead>
-                    {filtroPorDesglose && <TableHead className="h-9 px-3 text-right text-[10px]">Parte de este filtro</TableHead>}
-                    <TableHead className="h-9 px-3 text-right text-[10px]">Asignadas</TableHead>
-                    <TableHead className="h-9 px-3 text-right text-[10px]">Pendientes</TableHead>
-                    <TableHead className="h-9 px-3 text-right text-[10px]">Desgloses</TableHead>
-                    <TableHead className="h-9 px-3 text-[10px]">Acciones</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-[11px]">{sortHeader("Empacadora", "empacadora")}</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-[11px]">{sortHeader("Folio / Env\u00edo", "numeroBoleta")}</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-[11px]">Cultivo / variedad</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-[11px]">{sortHeader("Fecha env\u00edo", "fechaEnvio")}</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-[11px]">{sortHeader("Estado", "estado")}</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-right text-[11px]">{sortHeader("Libras totales", "libras")}</TableHead>
+                    {filtroPorDesglose && <TableHead className="h-10 whitespace-nowrap px-3 text-right text-[11px]">Parte de este filtro</TableHead>}
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-right text-[11px]">Asignadas</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-right text-[11px]">Pendientes</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-right text-[11px]">Desgloses</TableHead>
+                    <TableHead className="h-10 whitespace-nowrap px-3 text-[11px]">Acciones</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -750,7 +869,7 @@ export function BoletasCosechaTab() {
                           <span className="block truncate text-xs text-slate-500">{boleta.variedadNombre ?? "\u2014"}</span>
                         </TableCell>
                         <TableCell className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fechaCalendario(boleta.fecha_envio)}</TableCell>
-                        <TableCell className="px-3 py-2.5"><Badge variant="outline" className={cn("text-[10px] font-bold uppercase", statusClass[boleta.estado] ?? "")}>{boleta.estado}</Badge></TableCell>
+                        <TableCell className="px-3 py-2.5"><Badge variant="outline" className={cn("whitespace-nowrap text-[10px] font-bold uppercase", statusClass[boleta.estado] ?? "")}>{boleta.estado}</Badge></TableCell>
                         <TableCell className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">{libras(boleta.libras)}</TableCell>
                         {filtroPorDesglose && <TableCell className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-sky-800">{libras(boleta.librasFiltradas)}</TableCell>}
                         <TableCell className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-600">{libras(boleta.librasAsignadas)}</TableCell>
@@ -770,25 +889,25 @@ export function BoletasCosechaTab() {
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {boletas.map((boleta) => {
                 const pending = Number(boleta.librasPendientes ?? (Number(boleta.libras) - Number(boleta.librasAsignadas ?? 0)));
-                const cultivosDetalle = (boleta.cultivos ?? []).map((item) => `${item.nombre}${item.variedad ? ` Â· ${item.variedad}` : ""}`).join(", ");
+                const cultivosDetalle = (boleta.cultivos ?? []).map((item) => `${item.nombre}${item.variedad ? ` · ${item.variedad}` : ""}`).join(", ");
                 return (
-                  <article key={boleta.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <article key={boleta.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h3 className="truncate text-sm font-bold uppercase tracking-tight text-slate-800">{boleta.numero_boleta || "Sin folio"}</h3>
-                        <p className="truncate text-xs text-slate-500">{boleta.empacadoraNombre ?? boleta.empacadora?.nombre ?? "â€”"}</p>
+                        <p className="truncate text-xs text-slate-500">{boleta.empacadoraNombre ?? boleta.empacadora?.nombre ?? "—"}</p>
                       </div>
-                      <Badge variant="outline" className={cn("shrink-0 text-[10px] font-bold uppercase", statusClass[boleta.estado] ?? "")}>{boleta.estado}</Badge>
+                      <Badge variant="outline" className={cn("shrink-0 whitespace-nowrap text-[10px] font-bold uppercase", statusClass[boleta.estado] ?? "")}>{boleta.estado}</Badge>
                     </div>
                     <dl className="mt-3 space-y-1.5 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs text-slate-600">
-                      <div className="flex justify-between gap-2"><dt>Cultivo</dt><dd className="truncate font-semibold text-slate-700" title={cultivosDetalle || undefined}>{boleta.cultivoNombre ?? "â€”"}{boleta.variedadNombre ? ` Â· ${boleta.variedadNombre}` : ""}</dd></div>
-                      <div className="flex justify-between gap-2"><dt>Fecha de envÃ­o</dt><dd className="font-semibold text-slate-700">{fechaCalendario(boleta.fecha_envio)}</dd></div>
+                      <div className="flex justify-between gap-2"><dt>Cultivo</dt><dd className="truncate font-semibold text-slate-700" title={cultivosDetalle || undefined}>{boleta.cultivoNombre ?? "—"}{boleta.variedadNombre ? ` · ${boleta.variedadNombre}` : ""}</dd></div>
+                      <div className="flex justify-between gap-2"><dt>Fecha de envío</dt><dd className="font-semibold text-slate-700">{fechaCalendario(boleta.fecha_envio)}</dd></div>
                       <div className="flex justify-between gap-2"><dt>Libras totales</dt><dd className="font-semibold text-slate-700">{libras(boleta.libras)}</dd></div>
                       <div className="flex justify-between gap-2"><dt>Saldo pendiente</dt><dd className={cn("font-semibold", pending > 0 ? "text-amber-700" : "text-slate-700")}>{libras(pending)}</dd></div>
                       {filtroPorDesglose && <div className="flex justify-between gap-2"><dt>Libras filtradas</dt><dd className="font-semibold text-sky-800">{libras(boleta.librasFiltradas)}</dd></div>}
                     </dl>
                     <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                      <span className="text-[11px] text-slate-500">{boleta.numero_envio || boleta.codigo_trazabilidad || "â€”"} Â· {formatCantidad(boleta.totalCosechas ?? 0)} desglose(s)</span>
+                      <span className="text-[11px] text-slate-500">{boleta.numero_envio || boleta.codigo_trazabilidad || "—"} · {formatCantidad(boleta.totalCosechas ?? 0)} desglose(s)</span>
                       <div className="flex shrink-0">
                         <Button type="button" variant="ghost" size="sm" onClick={() => void abrirDetalle(boleta)} className="font-semibold text-emerald-700 hover:text-emerald-800">Detalle</Button>
                         {boleta.estado !== "ANULADA" && boleta.estado !== "LIQUIDADA" && <Button type="button" variant="ghost" size="sm" onClick={() => abrirFormulario(boleta)} className="font-semibold text-slate-600">Editar</Button>}
@@ -802,13 +921,13 @@ export function BoletasCosechaTab() {
 
           <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
             <p className="text-slate-500">
-              Mostrando <span className="font-semibold text-slate-800">{(page - 1) * limit + 1}â€“{Math.min(page * limit, total)}</span> de{" "}
+              Mostrando <span className="font-semibold text-slate-800">{(page - 1) * limit + 1}–{Math.min(page * limit, total)}</span> de{" "}
               <span className="font-semibold text-slate-800">{formatCantidad(total)}</span> boletas
             </p>
             <div className="flex items-center justify-between gap-3 sm:justify-end">
               <label className="flex items-center gap-2 text-xs font-medium text-slate-500">
                 Filas
-                <select value={limit} onChange={(event) => changeParam("limit", event.target.value)} aria-label="Boletas por pÃ¡gina" disabled={loading} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm font-semibold text-slate-700 outline-none transition-colors focus-visible:border-slate-300 focus-visible:ring-2 focus-visible:ring-slate-200 disabled:opacity-50">
+                <select value={limit} onChange={(event) => changeParam("limit", event.target.value)} aria-label="Boletas por página" disabled={loading} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm font-semibold text-slate-700 outline-none transition-colors focus-visible:border-slate-300 focus-visible:ring-2 focus-visible:ring-slate-200 disabled:opacity-50">
                   {[10, 20, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
                 </select>
               </label>
@@ -824,12 +943,16 @@ export function BoletasCosechaTab() {
         <Card className="border-slate-200">
           <CardContent className="flex flex-col items-center gap-2 py-14 text-center">
             <div className="rounded-full bg-slate-100 p-3 text-slate-400"><Search size={24} /></div>
-            <p className="text-sm font-semibold text-slate-700">{filtrosActivos.length || q || estado ? "Sin resultados para los filtros aplicados" : "AÃºn no hay boletas"}</p>
-            <p className="max-w-xs text-xs text-slate-500">{filtrosActivos.length || q || estado ? "Ajusta los filtros o limpia la bÃºsqueda para ver mÃ¡s resultados." : "Crea una nueva boleta para empezar a verlas aquÃ­."}</p>
+            <p className="text-sm font-semibold text-slate-700">{filtrosActivos.length || q || estado ? "Sin resultados para los filtros aplicados" : "Aún no hay boletas"}</p>
+            <p className="max-w-xs text-xs text-slate-500">{filtrosActivos.length || q || estado ? "Ajusta los filtros o limpia la búsqueda para ver más resultados." : "Crea una nueva boleta para empezar a verlas aquí."}</p>
             {filtrosActivos.length || q || estado ? (
-              <button onClick={limpiarFiltros} className="mt-1 text-xs font-semibold text-emerald-600 hover:underline">Limpiar filtros</button>
+              <Button variant="outline" size="sm" onClick={limpiarFiltros} className="mt-2 gap-1.5 font-semibold">
+                <X size={14} /> Limpiar filtros
+              </Button>
             ) : (
-              <button onClick={() => abrirFormulario()} className="mt-1 text-xs font-semibold text-emerald-600 hover:underline">Nueva boleta</button>
+              <Button size="sm" onClick={() => abrirFormulario()} className="mt-2 gap-1.5 bg-emerald-600 font-semibold text-white hover:bg-emerald-700">
+                <Plus size={14} strokeWidth={2.5} /> Nueva boleta
+              </Button>
             )}
           </CardContent>
         </Card>
@@ -961,17 +1084,103 @@ export function BoletasCosechaTab() {
                     to="/cosechas/catalogos/empacadoras"
                     className="text-[11px] font-semibold text-emerald-700 hover:underline"
                   >
-                    Administrar empacadoras en CatÃ¡logos
+                    Administrar empacadoras en Catálogos
                   </Link>
                 )}
               </div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-fecha">Fecha de envÃ­o <span className="text-rose-500">*</span></Label><Input id="boleta-fecha" required type="date" className="h-9 border-slate-300 bg-white" value={form.fechaEnvio} onChange={(event) => setForm({ ...form, fechaEnvio: event.target.value })} /></div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-numero">NÃºmero de boleta</Label><Input id="boleta-numero" className="h-9 border-slate-300 bg-white" value={form.numeroBoleta} onChange={(event) => setForm({ ...form, numeroBoleta: event.target.value })} /></div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-envio">NÃºmero de envÃ­o</Label><Input id="boleta-envio" className="h-9 border-slate-300 bg-white" value={form.numeroEnvio} onChange={(event) => setForm({ ...form, numeroEnvio: event.target.value })} /></div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-libras">Libras totales <span className="text-rose-500">*</span></Label><Input id="boleta-libras" required type="number" min="0.01" step="0.01" className="h-9 border-slate-300 bg-white" value={form.libras} onChange={(event) => setForm({ ...form, libras: event.target.value })} /></div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-trazabilidad">CÃ³digo de trazabilidad</Label><Input id="boleta-trazabilidad" className="h-9 border-slate-300 bg-white" value={form.codigoTrazabilidad} onChange={(event) => setForm({ ...form, codigoTrazabilidad: event.target.value })} /></div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-rechazo">Libras rechazo</Label><Input id="boleta-rechazo" type="number" min="0" step="0.01" className="h-9 border-slate-300 bg-white" value={form.librasRechazo} onChange={(event) => setForm({ ...form, librasRechazo: event.target.value })} /></div>
-              <div className="space-y-1.5"><Label htmlFor="boleta-vendidas">Libras vendidas</Label><Input id="boleta-vendidas" type="number" min="0" step="0.01" className="h-9 border-slate-300 bg-white" value={form.librasVendidas} onChange={(event) => setForm({ ...form, librasVendidas: event.target.value })} /></div>
+              <div className="space-y-1.5"><Label htmlFor="boleta-fecha">Fecha de envío <span className="text-rose-500">*</span></Label><Input id="boleta-fecha" required type="date" className="h-9 border-slate-300 bg-white" value={form.fechaEnvio} onChange={(event) => setForm({ ...form, fechaEnvio: event.target.value })} /></div>
+              <div className="space-y-1.5">
+                <LabelAyuda htmlFor="boleta-numero" help="Folio que asigna la empacadora a la boleta de recepción. Opcional si aún no lo tienes.">
+                  Número de boleta
+                </LabelAyuda>
+                <Input id="boleta-numero" className="h-9 border-slate-300 bg-white" value={form.numeroBoleta} onChange={(event) => setForm({ ...form, numeroBoleta: event.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <LabelAyuda htmlFor="boleta-envio" help="Número del envío/remisión con el que salió la carga. Opcional.">
+                  Número de envío
+                </LabelAyuda>
+                <Input id="boleta-envio" className="h-9 border-slate-300 bg-white" value={form.numeroEnvio} onChange={(event) => setForm({ ...form, numeroEnvio: event.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <LabelAyuda
+                  htmlFor="boleta-libras"
+                  requerido
+                  help="Libras bruto recibidas según la boleta de recepción, antes de descontar rechazos."
+                >
+                  Libras totales
+                </LabelAyuda>
+                <Input
+                  id="boleta-libras"
+                  required
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  className="h-9 border-slate-300 bg-white"
+                  value={form.libras}
+                  onChange={(event) => cambiarLibras("libras", event.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5"><Label htmlFor="boleta-trazabilidad">Código de trazabilidad</Label><Input id="boleta-trazabilidad" className="h-9 border-slate-300 bg-white" value={form.codigoTrazabilidad} onChange={(event) => setForm({ ...form, codigoTrazabilidad: event.target.value })} /></div>
+              <div className="space-y-1.5">
+                <LabelAyuda
+                  htmlFor="boleta-rechazo"
+                  help="Libras que el comprador rechazó. Se restan de las libras totales para sugerir las vendidas."
+                >
+                  Libras rechazo
+                </LabelAyuda>
+                <Input
+                  id="boleta-rechazo"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="h-9 border-slate-300 bg-white"
+                  value={form.librasRechazo}
+                  onChange={(event) => cambiarLibras("librasRechazo", event.target.value)}
+                />
+                <Ayuda>Si no hubo rechazo, deja 0.</Ayuda>
+              </div>
+              <div className="space-y-1.5">
+                <LabelAyuda
+                  htmlFor="boleta-vendidas"
+                  help="Puedes ajustarlo a mano; no tiene que cuadrar exactamente con totales − rechazo."
+                >
+                  Libras vendidas
+                </LabelAyuda>
+                <div className="flex gap-2">
+                  <Input
+                    id="boleta-vendidas"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="h-9 border-slate-300 bg-white"
+                    value={form.librasVendidas}
+                    onChange={(event) => cambiarVendidasManualmente(event.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={recalcularVendidas}
+                    title="Restablecer a totales − rechazo"
+                    className="shrink-0 border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Recalcular
+                  </Button>
+                </div>
+                <Ayuda>
+                  {vendidasEditadoManualmente
+                    ? "Valor manual: no se recalcula al cambiar totales o rechazo."
+                    : "Se calcula solo: libras totales − libras rechazo."}
+                </Ayuda>
+                {mostrarAvisoVendidas && (
+                  <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-snug text-amber-800">
+                    <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                    <span>
+                      No coincide con totales − rechazo ({formatCantidad(esperadoVendidas ?? 0)} lb). Puedes guardarlo así,
+                      pero revisa si es intencional.
+                    </span>
+                  </p>
+                )}
+              </div>
               <div className="space-y-1.5"><Label htmlFor="boleta-observaciones">Observaciones</Label><Textarea id="boleta-observaciones" className="min-h-24" value={form.observaciones} onChange={(event) => setForm({ ...form, observaciones: event.target.value })} /></div>
               <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button type="button" variant="outline" onClick={() => setModal(null)} disabled={guardando}>Cancelar</Button>
@@ -989,7 +1198,7 @@ export function BoletasCosechaTab() {
           setDesglosePorEliminar(null);
         }}
         title="Eliminar desglose"
-        message="Â¿Confirmas eliminar este desglose de cosecha? Esta acciÃ³n actualiza el saldo de la boleta."
+        message="¿Confirmas eliminar este desglose de cosecha? Esta acción actualiza el saldo de la boleta."
         confirmText="Eliminar desglose"
         isDestructive
       />
@@ -998,7 +1207,7 @@ export function BoletasCosechaTab() {
         onClose={() => setConfirmarAnulacion(false)}
         onConfirm={anularBoleta}
         title="Anular boleta"
-        message="Â¿Confirmas anular esta boleta? Esta acciÃ³n no se puede deshacer."
+        message="¿Confirmas anular esta boleta? Esta acción no se puede deshacer."
         confirmText="Anular boleta"
         confirmDisabled={!motivoAnulacion.trim()}
         isLoading={detailBusy}
@@ -1017,18 +1226,18 @@ export function BoletasCosechaTab() {
               <span className="flex size-8 items-center justify-center rounded-lg bg-slate-100 text-slate-500"><FileText size={16} /></span>
               <SheetTitle>Detalle y desglose</SheetTitle>
             </div>
-            <SheetDescription>{seleccionada?.numero_boleta || seleccionada?.numero_envio || "Boleta"} Â· {seleccionada?.empacadoraNombre ?? seleccionada?.empacadora?.nombre}</SheetDescription>
+            <SheetDescription>{seleccionada?.numero_boleta || seleccionada?.numero_envio || "Boleta"} · {seleccionada?.empacadoraNombre ?? seleccionada?.empacadora?.nombre}</SheetDescription>
           </SheetHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
             {loadingDetalle && <div className="flex justify-center py-16"><Loader2 className="animate-spin text-emerald-600" /></div>}
-            {!loadingDetalle && !detalle && !detailError && <p className="rounded-xl bg-slate-100 p-4 text-sm text-slate-600">No se recibiÃ³ el detalle de la boleta.</p>}
+            {!loadingDetalle && !detalle && !detailError && <p className="rounded-xl bg-slate-100 p-4 text-sm text-slate-600">No se recibió el detalle de la boleta.</p>}
             {detailError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{detailError}</p>}
             {detalle && <>
               <div className={`rounded-xl border p-3 ${saldoActual < 0 ? "border-rose-200 bg-rose-50" : saldoActual > 0 ? "border-amber-200 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}>
                 <p className="text-[11px] font-semibold uppercase text-slate-500">Saldo pendiente en tiempo real</p>
                 <p className={`mt-1 text-xl font-bold ${saldoActual < 0 ? "text-rose-800" : "text-slate-900"}`}>{libras(saldoActual)}</p>
-                <p className="mt-1 text-xs text-slate-600">Total {libras(detalle.libras)} Â· Asignadas {libras(detalle.librasAsignadas)} Â· {detalle.totalCosechas ?? desgloseRows.length} desglose(s)</p>
-                {saldoActual < 0 && <p className="mt-2 text-xs font-medium text-rose-800">Sobreasignada por {libras(Math.abs(saldoActual))}. Elimina o corrige el desglose antes de agregar mÃ¡s libras.</p>}
+                <p className="mt-1 text-xs text-slate-600">Total {libras(detalle.libras)} · Asignadas {libras(detalle.librasAsignadas)} · {detalle.totalCosechas ?? desgloseRows.length} desglose(s)</p>
+                {saldoActual < 0 && <p className="mt-2 text-xs font-medium text-rose-800">Sobreasignada por {libras(Math.abs(saldoActual))}. Elimina o corrige el desglose antes de agregar más libras.</p>}
               </div>
               <section>
                 <h4 className="mb-2 text-sm font-semibold text-slate-800">Desgloses registrados</h4>
@@ -1042,13 +1251,13 @@ export function BoletasCosechaTab() {
                     const variedad = item.cultivoVariedad ?? ciclo?.cultivo?.variedad;
                     return <article key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
                       <div>
-                        <p className="font-medium text-slate-800">{finca} Â· {lote} Â· {cicloId ? <Link to={`/cosechas/ciclos/${cicloId}`} className="text-sky-700 hover:underline">Ciclo {ciclo?.codigo ?? "â€”"} Â· Ver anÃ¡lisis</Link> : `Ciclo ${ciclo?.codigo ?? "â€”"}`}</p>
-                        <p className="text-xs text-slate-500">{cultivo}{variedad ? ` Â· ${variedad}` : ""} Â· {ciclo?.estado ?? "â€”"} Â· {item.fecha?.slice(0, 10) ?? "â€”"} Â· {libras(item.libras_campo)}</p>
+                        <p className="font-medium text-slate-800">{finca} · {lote} · {cicloId ? <Link to={`/cosechas/ciclos/${cicloId}`} className="text-sky-700 hover:underline">Ciclo {ciclo?.codigo ?? "—"} · Ver análisis</Link> : `Ciclo ${ciclo?.codigo ?? "—"}`}</p>
+                        <p className="text-xs text-slate-500">{cultivo}{variedad ? ` · ${variedad}` : ""} · {ciclo?.estado ?? "—"} · {item.fecha?.slice(0, 10) ?? "—"} · {libras(item.libras_campo)}</p>
                       </div>
                       {!estadoNoEditable && <Button type="button" variant="ghost" size="sm" disabled={detailBusy} onClick={() => setDesglosePorEliminar(item.id)} className="text-rose-700 hover:text-rose-800">Eliminar</Button>}
                     </article>;
                   })}
-                  {!desgloseRows.length && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">TodavÃ­a no hay desgloses.</p>}
+                  {!desgloseRows.length && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Todavía no hay desgloses.</p>}
                 </div>
               </section>
               {!estadoNoEditable && saldoActual > 0 && <form onSubmit={agregarDesglose} className="flex flex-col gap-4">
@@ -1056,7 +1265,7 @@ export function BoletasCosechaTab() {
                 <BuscadorSelect label="Finca *" placeholder="Seleccionar finca..." value={fincaId} options={fincaOptions} onChange={(value) => void seleccionarFinca(value)} />
                 <BuscadorSelect label="Lote *" placeholder={fincaId ? "Seleccionar lote..." : "Selecciona primero una finca"} value={loteId} options={loteOptions} disabled={!fincaId} onChange={(value) => void seleccionarLote(value)} />
                 <BuscadorSelect label="Ciclo *" placeholder={loteId ? "Seleccionar ciclo..." : "Selecciona primero un lote"} value={cicloLoteId} options={cicloOptions} disabled={!loteId} onChange={setCicloLoteId} />
-                <p className="text-xs text-slate-500">Los ciclos ABIERTO y CERRADO estÃ¡n disponibles para entregas tardÃ­as.</p>
+                <p className="text-xs text-slate-500">Los ciclos ABIERTO y CERRADO están disponibles para entregas tardías.</p>
                 <div className="space-y-1.5"><Label htmlFor="desglose-fecha">Fecha</Label><Input id="desglose-fecha" type="date" className="h-9 border-slate-300 bg-white" value={fechaDesglose || detalle.fecha_envio?.slice(0, 10) || ""} onChange={(event) => setFechaDesglose(event.target.value)} /></div>
                 <div className="space-y-1.5">
                   <Label htmlFor="desglose-libras">Libras campo <span className="text-rose-500">*</span></Label>
@@ -1071,9 +1280,9 @@ export function BoletasCosechaTab() {
               {!estadoNoEditable && saldoActual === 0 && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">La boleta ya no tiene libras pendientes para asignar.</p>}
               {!estadoNoEditable && <section className="rounded-lg border border-rose-200 bg-rose-50 p-3">
                 <div className="flex items-center gap-2 text-sm font-semibold text-rose-800"><AlertTriangle size={16} /> Anular boleta</div>
-                {Number(detalle.totalCosechas ?? desgloseRows.length) > 0 && <p className="mt-2 text-xs text-rose-700">Esta boleta aÃºn tiene cosechas; el backend no permite anularla hasta eliminar todos los desgloses.</p>}
+                {Number(detalle.totalCosechas ?? desgloseRows.length) > 0 && <p className="mt-2 text-xs text-rose-700">Esta boleta aún tiene cosechas; el backend no permite anularla hasta eliminar todos los desgloses.</p>}
                 <div className="mt-3 space-y-2">
-                  <Input required value={motivoAnulacion} onChange={(event) => setMotivoAnulacion(event.target.value)} className="h-9 border-rose-200 bg-white" placeholder="Motivo de anulaciÃ³n" />
+                  <Input required value={motivoAnulacion} onChange={(event) => setMotivoAnulacion(event.target.value)} className="h-9 border-rose-200 bg-white" placeholder="Motivo de anulación" />
                   <Button type="button" variant="destructive" disabled={detailBusy || Number(detalle.totalCosechas ?? desgloseRows.length) > 0} onClick={() => setConfirmarAnulacion(true)} className="w-full">Anular boleta</Button>
                 </div>
               </section>}
@@ -1082,5 +1291,6 @@ export function BoletasCosechaTab() {
         </SheetContent>
       </Sheet>
     </section>
+    </Tooltip.Provider>
   );
 }

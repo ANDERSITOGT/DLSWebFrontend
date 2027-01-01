@@ -7,9 +7,9 @@ import { XIcon } from "lucide-react"
  * Sheet: panel deslizable construido sobre el primitivo Dialog de radix-ui.
  *
  * Nota de tema: en este proyecto `:root` define variables oscuras, por lo que
- * el Sheet fija explÃ­citamente estilos claros (bg-white / text-slate-900) para
+ * el Sheet fija explícitamente estilos claros (bg-white / text-slate-900) para
  * integrarse con el resto de pantallas. `z-[60]` lo mantiene por encima del
- * FAB mÃ³vil (z-50) y de la nav inferior (z-30).
+ * FAB móvil (z-50) y de la nav inferior (z-30).
  */
 
 function Sheet({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
